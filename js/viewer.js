@@ -953,7 +953,7 @@ export class TwinViewer {
       // 工艺流程节拍时钟：只在动画播放时累加（与动画同为 LoopRepeat）。
       // 订单看板据此把 7 道工序对齐到真实动作相位；暂停时由看板的墙钟接管。
       if (this.animPlaying) this.flowClock = (this.flowClock || 0) + dt * (this.animSpeed || 1);
-      if (this.flowAction) this.flowAction.update(dt);
+      if (this.flowAction) this.flowAction.update(dt * (this.flowSpeed || 1));
       /* 【第 141 轮】视觉识别面板状态机：读流程 state 决定「哪一路摄像头在扫描 / 是否要出判定」 */
       if (this.visionPanel) this.visionPanel.update(dt);
       /* 【第 153 轮】裙房入口的银行式自动感应门：镜头进 18 m 就滑开，出 22 m 关上 */
@@ -1146,6 +1146,7 @@ export class TwinViewer {
     this.#stripDroppedTracks();
     this.animPlaying = false;
     this.animSpeed = 1;
+    this.flowSpeed = 1;        // 第 179 轮：流程速度倍率（底部滑块实时调，见 setFlowSpeed）
     if (this.animations.length) {
       this.mixer = new THREE.AnimationMixer(root);
       this.mixer.timeScale = 1;
@@ -4840,6 +4841,16 @@ export class TwinViewer {
     if (this.mixer) this.mixer.timeScale = s;
   }
 
+  /** 【第 179 轮】流程速度倍率：同时改脚本流程（FlowAction.update 的 dt）与 GLB 循环动画，
+   *  由底部「速度」滑块实时调节；范围 0.25–3×。 */
+  setFlowSpeed(s) {
+    const v = Math.min(3, Math.max(0.25, Number(s) || 1));
+    this.flowSpeed = v;
+    this.animSpeed = v;
+    if (this.mixer) this.mixer.timeScale = v;
+    return v;
+  }
+
   restartAnimation() {
     if (!this.mixer) return;
     this.animActions.forEach(a => { a.time = 0; a.paused = !this.animPlaying; });
@@ -4853,7 +4864,7 @@ export class TwinViewer {
   readFlow() {
     return {
       playing: !!this.animPlaying,
-      speed: this.animSpeed || 1,
+      speed: this.flowSpeed || this.animSpeed || 1,
       duration: this.animDuration || 10,
       clock: this.flowClock || 0,
       // 统一流程（HMI「启动」→ 15 段脚本动作）的实时相位与完工计数。
