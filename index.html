@@ -211,7 +211,27 @@
   }
 }
 </script>
-<script type="module" src="https://fastly.jsdelivr.net/gh/xinxiao1011/xinxiao1011.github.io@b1ed525ef188d6b770e56dd0e7083053cfbe63b8/js/app.js"></script>
+<script type="module">
+/* 第 184 轮：jsDelivr 偶发 403（并发回源抖动）会让模块树整棵加载失败。
+   这里改成动态 import + 失败整页重试（最多 3 次）：reload 后浏览器会用缓存里已成功的文件，
+   只重新拉失败的几个，通常一次就恢复。 */
+(function () {
+  var CDN = 'https://fastly.jsdelivr.net/gh/xinxiao1011/xinxiao1011.github.io@b1ed525ef188d6b770e56dd0e7083053cfbe63b8/';
+  var KEY = '__cdnRetry';
+  var n = parseInt(sessionStorage.getItem(KEY) || '0', 10);
+  import(CDN + 'js/app.js').then(function () {
+    if (n) sessionStorage.removeItem(KEY);
+  }).catch(function (err) {
+    console.error('[CDN] 资源加载失败（第 ' + (n + 1) + ' 次）', err);
+    if (n < 3) {
+      sessionStorage.setItem(KEY, String(n + 1));
+      setTimeout(function () { location.reload(); }, 1200);
+    } else {
+      sessionStorage.removeItem(KEY);
+    }
+  });
+})();
+</script>
 
 <!-- 启动看门狗：模块脚本若未能执行（路径错误 / importmap 不支持等），给出明确提示而不是卡在 0% -->
 <script>
