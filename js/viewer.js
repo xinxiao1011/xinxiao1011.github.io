@@ -302,6 +302,10 @@ const DROP_PARTS = [
   '工作台_工装29', '工作台_工装30',
 ];
 
+/* 第 183 轮：线上资源统一走 jsDelivr（fastly 节点）—— GitHub Pages 跨境带宽实测 ~10 KB/s，
+ * jsDelivr 同文件 0.7–1.8 MB/s。本地 serve.js 会把该前缀改回 './'（离线可用，见 serve.js localize）。 */
+const CDN = 'https://fastly.jsdelivr.net/gh/xinxiao1011/xinxiao1011.github.io@main/';
+
 export class TwinViewer {
   constructor(stageEl, opts = {}) {
     this.stage = stageEl;
@@ -317,7 +321,7 @@ export class TwinViewer {
     this.flowAction = null;     // 统一流程动作（吸取夹爪→夹盒→传送带识别→固定台）
     this.activeOrder = 'order-1';   // 【第 139 轮】HMI 屏幕上正在执行的任务指令
     // 第 99 轮：手臂外形改成用户提供的 STL（tools/arm_from_stl.js 预烘的 GLB）
-    this.armUrl = './models/abb_arm.glb';
+    this.armUrl = CDN + 'models/abb_arm.glb';
     this.armScene = null;
     // 第 101 轮：末端放置台腹下的吸盘换成用户提供的 STL（tools/cup_from_stl.js 预烘的 GLB）
     /* 【第 106 轮】用户要求把末端放置台上的**全部吸盘与夹爪**下架 —— 既包括第 101 / 102 轮
@@ -336,17 +340,17 @@ export class TwinViewer {
     // 第 109 轮：末端放置台换成用户新导出的「末端放置台平面.STL」（tools/plane_from_stl.js 预烘）。
     // 与第 105 轮那版的关系：x/z 尺寸与摆位一模一样（362.26 × 180 mm，台面顶 2.1202），
     // 只是台面是平的 —— 原来那些穴位、安装座、坑全没了，所以台上配件一件都留不住。
-    this.placeTableUrl = './models/place_plane.glb';
+    this.placeTableUrl = CDN + 'models/place_plane.glb';
     this.placeTableScene = null;
     // 第 111 轮：夹爪装进末端放置台最右边的空位（用户给 D:/WorkBuddy/芯片/夹爪.STL）。
     // 由 tools/grip_seat_from_stl.js 预烘，平移量在烘制阶段就烘进顶点（TX 283.5 / TY 0 / TZ 0），
     // 运行时只管把它整体挂到 scene 上 —— 与骨架无关，不参与流程动画。
-    this.gripSeatUrl = './models/grip_seated.glb';
+    this.gripSeatUrl = CDN + 'models/grip_seated.glb';
     this.gripSeatScene = null;
     // 第 112 轮：吸盘装进末端放置台中间的空位（用户给 D:/WorkBuddy/芯片/吸盘.stl）。
     // 由 tools/cup_seat_from_stl.js 预烘，平移量同样烘进顶点（TX 184.15 / TY 0.3 / TZ 0），
     // 两份材质（橡胶吸嘴 / 铝件）沿用第 105 轮 cup.glb 的分色口径。
-    this.cupSeatUrl = './models/cup_seated.glb';
+    this.cupSeatUrl = CDN + 'models/cup_seated.glb';
     this.cupSeatScene = null;
     // 第 109 轮：用户要求把「装在末端放置台上的所有部件」一起删掉。点胶阀是台上最显眼的一件
     // （竖插在工装06 的 Φ23 座孔里），这里直接不建 —— 置 true 可原样恢复（座孔 工装06 已随
@@ -1013,7 +1017,7 @@ export class TwinViewer {
   load(url, { onProgress, onStage } = {}) {
     const draco = new DRACOLoader();
     // 关键修复：解码器指向本地目录，不依赖 gstatic CDN
-    draco.setDecoderPath('./lib/draco/');
+    draco.setDecoderPath(CDN + 'lib/draco/');
     draco.setDecoderConfig({ type: 'wasm' });
 
     const loader = new GLTFLoader();
