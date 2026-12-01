@@ -215,15 +215,22 @@
   var t0 = Date.now();
   var timer = setInterval(function () {
     if (window.__twinBooted) { clearInterval(timer); return; }
-    if (Date.now() - t0 < 30000) return;
-    clearInterval(timer);
     var ov = document.getElementById('overlay');
-    if (!ov || ov.classList.contains('done') || ov.classList.contains('error')) return;
+    if (!ov || ov.classList.contains('done') || ov.classList.contains('error')) { clearInterval(timer); return; }
+    var t = Date.now() - t0;
+    /* 第 182 轮：慢网络适配。GitHub Pages 跨境带宽可能低到 10 KB/s，app.js 和它 import 的
+       十几个模块要下好几分钟 —— 原来 30 s 就判「启动失败」，用户看到的是一个错误页（其实只是
+       还没下完）。现在 20 s 起提示「网络较慢，正在加载」，3 分钟仍未启动才判超时。 */
+    if (t >= 20000) {
+      document.getElementById('ov-steps').textContent =
+        '网络较慢，正在加载脚本与模型（已 ' + Math.round(t / 1000) + ' s）…请耐心等待';
+    }
+    if (t < 180000) return;
+    clearInterval(timer);
     ov.classList.add('error');
-    document.getElementById('ov-pct').textContent = '启动失败';
+    document.getElementById('ov-pct').textContent = '启动超时';
     document.getElementById('ov-steps').innerHTML =
-      '页面脚本未能启动：请确认 js/app.js、lib/ 目录与本页面在同一服务器路径下，' +
-      '并通过 http(s) 访问（不能用 file:// 直接打开）。<br>' +
+      '加载超时（3 分钟）：可能是网络较慢，或 js/app.js、lib/ 目录与本页面不在同一路径。<br>' +
       '<span style="font-size:10.5px;opacity:.7">当前地址：' + location.href + '</span>';
     var btn = document.createElement('button');
     btn.className = 'btn-retry';
