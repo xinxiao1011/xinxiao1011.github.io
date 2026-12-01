@@ -80,15 +80,20 @@ async function boot() {
   window.__twin = viewer;
 
   // 核显 / 软件渲染：加载低模并直接进入性能模式，避免掉到个位数帧率
-  // 可用 ?q=high / ?q=low 手动强制画质，默认按显卡自动判定
+  // 可用 ?q=high / ?q=low 手动强制画质，默认按显卡自动判定。
+  // 第 178 轮：线上（GitHub Pages）默认低模 —— 高模 5.36 MB 在跨境链路上要等几分钟，
+  // 需要高模时加 ?q=high 强制；本机 / 内网仍按显卡自动选择。
   const forced = new URLSearchParams(location.search).get('q');
-  const tier = forced === 'high' ? 'high' : forced === 'low' ? 'low' : viewer.hardwareTier();
+  const online = /(^|\.)github\.io$/i.test(location.hostname);
+  const tier = forced === 'high' ? 'high'
+    : forced === 'low' ? 'low'
+    : (online ? 'low' : viewer.hardwareTier());
   if (tier === 'low') {
     MODEL_URL = MODEL_LOW;
     viewer.setLowQuality(true);
   }
   setProgress(10, tier === 'low'
-    ? '引擎就绪（检测到集成显卡，已切换轻量模型）…'
+    ? '引擎就绪（轻量模型，约 1.7 MB）…'
     : '引擎就绪，正在加载孪生模型…');
 
   try {

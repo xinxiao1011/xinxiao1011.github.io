@@ -420,7 +420,10 @@ function setOpen(v) {
 /* ---------------- 初始化 ---------------- */
 export async function initDocs() {
   const btn = $('btn-docs');
-  if (btn) btn.addEventListener('click', () => setOpen(!opened));
+  /* 第 178 轮：索引改为「首次点开资料中心才下载」。
+     docs/index.json 有 9.67 MB —— 启动就拉的话，慢网络（GitHub Pages）下首屏会被
+     拖到十几分钟；改成懒加载后，首屏只下模型和脚本。 */
+  if (btn) btn.addEventListener('click', () => { openDocs(); });
   $('doc-close').addEventListener('click', () => setOpen(false));
   $('doc-drawer').addEventListener('click', e => {
     if (e.target.id === 'doc-drawer') setOpen(false);
@@ -470,6 +473,12 @@ export async function initDocs() {
     }
   });
 
+  // 支持 index.html#docs 直接打开资料中心（方便收藏 / 外链）
+  if (location.hash === '#docs') openDocs(true);
+}
+
+/** 把 docs/index.json 拉下来并填好分组 / 计数（首次点开资料中心时才调用） */
+async function loadIndex() {
   try {
     IDX = await (await fetch('docs/index.json')).json();
   } catch (e) {
@@ -486,7 +495,15 @@ export async function initDocs() {
     + fmtSize(IDX.bytes);
   renderList();
   console.log('[资料中心] 已载入 ' + IDX.total + ' 份资料，引用数据 ' + fmtSize(IDX.bytes));
+}
 
-  // 支持 index.html#docs 直接打开资料中心（方便收藏 / 外链）
-  if (location.hash === '#docs') setOpen(true);
+/** 打开 / 关闭资料中心；首次打开时才下载索引（9.67 MB 不占首屏） */
+async function openDocs(force) {
+  const v = force === true ? true : !opened;
+  setOpen(v);
+  if (v && !IDX) {
+    await loadIndex();
+    if (!curId && IDX && IDX.items.length) openDoc(IDX.items[0].id);
+    renderList();
+  }
 }
