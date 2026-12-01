@@ -67,15 +67,17 @@
       <div class="row"><span>状态</span><b id="info-status" style="color:#34d399">运行正常</b></div>
     </div>
 
-    <div class="toolbar">
-      <button class="tbtn is-primary" id="btn-play">▶ 动作演示</button>
-      <button class="tbtn" id="btn-speed">速度 1.0×</button>
-      <button class="tbtn on" id="btn-label">标签</button>
-      <button class="tbtn" id="btn-reset">楼体总览</button>
-      <button class="tbtn" id="btn-focus">设备特写</button>
-      <button class="tbtn" id="btn-wire">线框</button>
-      <button class="tbtn" id="btn-rotate">自动旋转</button>
-      <button class="tbtn" id="btn-clear">取消选择</button>
+    <!-- 第 179 轮：底部只保留四个控制 · 启动全流程 / 实时速度 / 监控看板 / 急停 -->
+    <div class="toolbar" id="toolbar">
+      <button class="tbtn is-primary" id="btn-flow" title="启动 15 段全流程（运行中再点 = 暂停）">▶ 启动全流程</button>
+      <div class="speed-dock" id="speed-dock">
+        <span class="speed-k">速度</span>
+        <input type="range" id="flow-speed" min="0.25" max="3" step="0.05" value="1"
+               aria-label="流程速度倍率" title="实时调节流程速度 0.25×–3×">
+        <b class="speed-v" id="flow-speed-val">1.00×</b>
+      </div>
+      <button class="tbtn" id="btn-monitor" title="监控看板：工位状态 / 生产节拍 / 故障台帐">▤ 监控看板</button>
+      <button class="tbtn tbtn--estop" id="btn-estop" title="急停：立即冻结流程；再次点击复位">⏻ 急停</button>
     </div>
   </main>
 
@@ -167,6 +169,30 @@
       <aside class="doclist" id="doc-list"></aside>
       <section class="docview" id="doc-view">
         <div class="doc-empty">选择左侧文档开始阅读</div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- ================= 监控看板（第 179 轮，默认关闭） ================= -->
+<div class="mondrawer" id="mon-drawer">
+  <div class="mondrawer-panel">
+    <header class="monbar">
+      <div class="monbar-t"><b>监控看板</b><span id="mon-stat">工位状态 · 生产节拍 · 故障台帐</span></div>
+      <button id="mon-close" title="关闭（Esc）">✕</button>
+    </header>
+    <div class="mongrid">
+      <section class="moncard">
+        <h3>工位状态</h3>
+        <div id="mon-stations"></div>
+      </section>
+      <section class="moncard">
+        <h3>生产节拍</h3>
+        <div id="mon-beat"></div>
+      </section>
+      <section class="moncard moncard--faults">
+        <h3>故障台帐 <span class="monhint">（演示数据）</span></h3>
+        <div id="mon-faults"></div>
       </section>
     </div>
   </div>
