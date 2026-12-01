@@ -9,14 +9,16 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 const $ = id => document.getElementById(id);
 
 // 高模（66 万面）与低模（19.8 万面，LOD 减面）二选一，按显卡能力自动决定
-const MODEL_HIGH = 'models/bench_anim_draco.glb';
-const MODEL_LOW  = 'models/bench_lite_draco.glb';
+/* 第 183 轮：线上资源统一走 jsDelivr（fastly 节点）；本地 serve.js 会把该前缀改回 './' */
+const CDN = 'https://fastly.jsdelivr.net/gh/xinxiao1011/xinxiao1011.github.io@main/';
+const MODEL_HIGH = CDN + 'models/bench_anim_draco.glb';
+const MODEL_LOW  = CDN + 'models/bench_lite_draco.glb';
 let MODEL_URL = MODEL_HIGH;
 
 // 下料机械手（第 84 轮）：用户在「芯片」文件夹里重建的 STL，已由 tools/stl2glb.py
 // 拆件转成 GLB（15 件 / 571 KB）。它必须在 TwinViewer 构造前拿到手 ——
 // init() 是同步的，拿不到就回退到 js/unloadarm.js 的程序化模型。
-const UNLOAD_GLB = 'models/unload_arm_stl.glb';
+const UNLOAD_GLB = CDN + 'models/unload_arm_stl.glb';
 
 let fpsSamples = [];
 let qualityDowngraded = false;
