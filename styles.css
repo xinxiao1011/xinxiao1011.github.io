@@ -784,3 +784,103 @@ body{
 /* 3D 视口较窄时收窄一档（由 visionpanel.js 按 stage 实际宽度切 .vp-sm） */
 .vp.vp-sm{width:168px}
 .vp.vp-sm .vp-en{display:none}
+
+/* ============================================================
+ * 第 179 轮：底部控制条（速度滑块 / 急停）
+ * ============================================================ */
+.speed-dock{
+  display:inline-flex;align-items:center;gap:7px;padding:4px 11px 4px 10px;border-radius:6px;
+  background:rgba(10,20,38,.8);border:1px solid var(--border);backdrop-filter:blur(6px);
+}
+.speed-k{font-size:11px;color:var(--dim);white-space:nowrap}
+.speed-v{font-family:var(--mono);font-size:11px;color:var(--cyan);min-width:46px;text-align:right}
+#flow-speed{
+  -webkit-appearance:none;appearance:none;width:132px;height:4px;border-radius:2px;outline:none;cursor:pointer;
+  background:linear-gradient(90deg,rgba(34,211,238,.8),rgba(34,211,238,.16));
+}
+#flow-speed::-webkit-slider-thumb{
+  -webkit-appearance:none;width:13px;height:13px;border-radius:50%;cursor:pointer;
+  background:var(--cyan);border:2px solid #06222b;box-shadow:0 0 6px rgba(34,211,238,.6);
+}
+#flow-speed::-moz-range-thumb{
+  width:13px;height:13px;border-radius:50%;cursor:pointer;background:var(--cyan);border:2px solid #06222b;
+}
+.tbtn--estop{color:var(--red);border-color:rgba(248,113,113,.55);background:rgba(60,12,12,.72)}
+.tbtn--estop:hover{color:#fff;background:rgba(220,38,38,.9);border-color:var(--red)}
+.tbtn--estop.is-active{
+  color:#fff;background:linear-gradient(180deg,#ef4444,#b91c1c);border-color:#fca5a5;
+  animation:estopPulse 1s ease-in-out infinite;
+}
+@keyframes estopPulse{
+  0%,100%{box-shadow:0 0 0 1px rgba(248,113,113,.5),0 0 10px rgba(239,68,68,.4)}
+  50%{box-shadow:0 0 0 1px rgba(248,113,113,.85),0 0 22px rgba(239,68,68,.9)}
+}
+
+/* ============================================================
+ * 第 179 轮：监控看板（工位状态 / 生产节拍 / 故障台帐）
+ * ============================================================ */
+.mondrawer{
+  position:fixed;inset:0;z-index:210;display:none;padding:30px 4vw;
+  background:rgba(4,10,20,.66);backdrop-filter:blur(3px);
+}
+.mondrawer.is-open{display:block;animation:docIn .16s ease-out}
+.mondrawer-panel{
+  width:100%;height:100%;display:flex;flex-direction:column;overflow:hidden;
+  background:linear-gradient(180deg,rgba(13,24,42,.985),rgba(9,17,31,.985));
+  border:1px solid rgba(34,211,238,.26);border-radius:12px;
+  box-shadow:0 24px 70px rgba(0,0,0,.62),0 0 0 1px rgba(34,211,238,.08);
+}
+.monbar{
+  flex:0 0 auto;display:flex;align-items:center;gap:14px;padding:10px 14px;
+  border-bottom:1px solid var(--border);
+  background:linear-gradient(90deg,rgba(8,17,32,.9),rgba(15,30,55,.7));
+}
+.monbar-t{display:flex;align-items:baseline;gap:9px;white-space:nowrap}
+.monbar-t b{font-size:14px;letter-spacing:1.4px;color:var(--cyan)}
+.monbar-t span{font-size:10.5px;color:var(--dim);font-family:var(--mono)}
+#mon-close{
+  margin-left:auto;width:28px;height:28px;border-radius:6px;cursor:pointer;
+  background:rgba(255,255,255,.05);border:1px solid var(--border);
+  color:var(--dim);font-size:13px;line-height:1;
+}
+#mon-close:hover{color:var(--red);border-color:rgba(248,113,113,.5)}
+.mongrid{
+  flex:1;min-height:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;
+  padding:12px;overflow-y:auto;
+}
+.moncard{
+  display:flex;flex-direction:column;min-height:0;padding:12px 14px;border-radius:8px;
+  background:rgba(255,255,255,.022);border:1px solid rgba(56,189,248,.12);
+}
+.moncard h3{
+  margin:0 0 9px;font-size:12px;font-weight:500;letter-spacing:.8px;color:var(--cyan);
+  display:flex;align-items:center;gap:7px;
+}
+.moncard h3::before{content:"";width:3px;height:11px;background:var(--cyan);border-radius:2px}
+.monhint{font-size:9.5px;color:var(--dim);font-family:var(--mono);font-weight:400}
+.moncard--faults h3{color:var(--amber)}
+.moncard--faults h3::before{background:var(--amber)}
+.mon-st{display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:5px;background:rgba(255,255,255,.025);margin-bottom:6px}
+.mon-st .dot{width:7px;height:7px;border-radius:50%;flex:0 0 auto;background:var(--dim)}
+.mon-st.run .dot{background:var(--green);box-shadow:0 0 8px rgba(52,211,153,.7)}
+.mon-st.warn .dot{background:var(--amber);box-shadow:0 0 8px rgba(251,191,36,.7)}
+.mon-st.stop .dot{background:var(--red);box-shadow:0 0 8px rgba(248,113,113,.7)}
+.mon-st .nm{font-size:11.5px;color:var(--text);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mon-st .st{font-size:10.5px;color:var(--dim);font-family:var(--mono);flex:0 0 auto}
+.mon-st.run .st{color:var(--green)} .mon-st.warn .st{color:var(--amber)} .mon-st.stop .st{color:var(--red)}
+.mon-kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px}
+.mon-kpi{padding:9px 10px;border-radius:6px;background:rgba(255,255,255,.03);border:1px solid rgba(56,189,248,.08)}
+.mon-kpi .kv{font-family:var(--mono);font-size:17px;color:var(--cyan)}
+.mon-kpi .kv.g{color:var(--green)} .mon-kpi .kv.a{color:var(--amber)}
+.mon-kpi .kn{font-size:9.5px;color:var(--dim);margin-top:2px}
+.mon-beatline{display:flex;align-items:center;gap:9px;font-size:11px;color:var(--dim);margin-bottom:7px}
+.mon-beatline b{color:var(--text);font-family:var(--mono);font-weight:400}
+.mon-bar{height:5px;border-radius:3px;background:rgba(255,255,255,.06);overflow:hidden;margin:7px 0}
+.mon-bar i{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,#22d3ee,#7dd3fc);transition:width .2s}
+.mon-fault{display:flex;gap:8px;padding:7px 9px;font-size:10.5px;line-height:1.5;border-radius:5px;background:rgba(255,255,255,.02);margin-bottom:5px;border-left:2px solid rgba(248,113,113,.5)}
+.mon-fault .t{font-family:var(--mono);color:var(--dim);flex:0 0 auto}
+.mon-fault .ft{color:var(--text);flex:1;min-width:0}
+.mon-fault .fs{flex:0 0 auto;font-size:9.5px;padding:1px 5px;border-radius:3px}
+.mon-fault .fs.open{color:var(--red);background:rgba(248,113,113,.14);border:1px solid rgba(248,113,113,.4)}
+.mon-fault .fs.done{color:var(--green);background:rgba(52,211,153,.12);border:1px solid rgba(52,211,153,.35)}
+.mon-fault .fw{color:var(--dim);flex:0 0 auto;font-family:var(--mono);white-space:nowrap}
