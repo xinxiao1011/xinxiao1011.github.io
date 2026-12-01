@@ -30,6 +30,12 @@ import { VisionPanel } from './visionpanel.js';
  *          长条件（大臂/小臂）取中段，避免两个标签都指到同一个肘部关节。
  * 锚点会随关节动画一起走，标签始终跟着部件。
  */
+/* 近景只显示的主标签（第 180 轮）：机械臂七段 + 台面主要大件。
+ * 相机进到 16 m 以内时其余小件标签一律隐藏 —— 近处三十多条标签必然挤成一团，
+ * 落位算法在候选位之间反复切换，看起来就是「标签乱飞」。 */
+const PRIMARY_TAGS = new Set(['BASE', 'J1', 'J2', 'J3', 'J4·J5', 'FLANGE', 'J6',
+  'BELT', 'STAGE', 'CASSETTE', 'HMI', 'PLACE', 'HEAT', 'CAMERA']);
+
 const ARM_LABELS = [
   // 底座 = IRB_BASE（第 37 轮按 ABB IRB 1200 真实外形重建：方底板 + 锥筒 + 轴承台，
   // 侧面接插板）。锚点取柱身中部，避开与回转座的分型线。
@@ -4313,11 +4319,15 @@ export class TwinViewer {
     if (!this.labels || !this.labels.length || !this.labelsVisible) return;
     /* 【第 147 轮】楼体总览时把标签整层淡出：设备中心在世界原点，相机离原点 > 45 m
      * 就是「在看楼」，这时四十多条标签会在 200 m 外糊满一整面幕墙。
-     * 22 m 以内（设备特写 / 大堂近处）照常显示。 */
-    const far = this.camera.position.length() > 22;
+     * 22 m 以内（设备特写 / 大堂近处）照常显示。
+     * 【第 180 轮】阈值抬到 26 m：中景机位距原点约 21 m，原阈值 22 正好在边界上，
+     * 滚轮一推整层标签就闪没。另加「近景只留主标签」，见下。 */
+    const camDist = this.camera.position.length();
+    const far = camDist > 26;
     this.labelLayer.style.opacity = far ? '0' : '1';
     this.labelLayer.style.pointerEvents = far ? 'none' : '';
     if (far) return;
+    const nearView = camDist < 16;
     const W = this.stage.clientWidth;
     const H = this.stage.clientHeight;
     if (!W || !H) return;
@@ -4333,6 +4343,14 @@ export class TwinViewer {
       const bb = L.bb;
       // 「末端夹爪」标签跟随夹爪本体：静止态夹爪收起时标签也一并隐藏（第 45 轮）
       if (L.spec.hideWhen === 'grip' && !(this.flowAction && this.flowAction.gripMounted)) {
+        L.el.style.display = 'none';
+        L.stem.style.display = 'none';
+        L.dot.style.display = 'none';
+        L.hidden = true;
+        continue;
+      }
+      // 第 180 轮：近景只显示主标签（机械臂 + 台面大件），其余小件隐藏
+      if (nearView && !PRIMARY_TAGS.has(L.spec.tag)) {
         L.el.style.display = 'none';
         L.stem.style.display = 'none';
         L.dot.style.display = 'none';
@@ -4441,7 +4459,7 @@ export class TwinViewer {
     };
 
     // 从上到下依次落位：靠上的部件先占正上方空间，减少互相挤压
-    const order = items.slice().sort((a, b) => a.ay - b.ay);
+    const order = items.slice().sort((a, b) => (a.ay - b.ay) || (a.id - b.id));
 
     for (const it of order) {
       const { L, ax, ay, px0, px1, py0 } = it;
@@ -4516,19 +4534,36 @@ export class TwinViewer {
           left = l; top = cy; best = r; break;
         }
       }
-      if (!best) best = { x0: left - w / 2, x1: left + w / 2, y0: top - h, y1: top };
+      if (!best) {                                        // 实在放不下：宁可隐藏，也不硬塞到画面外乱跳
+        L.el.style.display = 'none';
+        L.stem.style.display = 'none';
+        L.dot.style.display = 'none';
+        L.hidden = true;
+        continue;
+      }
       placed.push(best);
+
+      /* 【第 180 轮】位置平滑：布局每帧重算，候选位一换标签就瞬移，肉眼看就是「乱飞」。
+       * 做 0.35 缓动 + 单帧 60 px 限速；被隐藏过的标签重新出现时直接落到新位置，不作插值。 */
+      let sl = left, st = top;
+      if (L.sx !== undefined && !L.hidden) {
+        sl = L.sx + (left - L.sx) * 0.35;
+        st = L.sy + (top - L.sy) * 0.35;
+        const ddx = sl - L.sx, ddy = st - L.sy, dd = Math.hypot(ddx, ddy);
+        if (dd > 60) { sl = L.sx + ddx / dd * 60; st = L.sy + ddy / dd * 60; }
+      }
+      L.sx = sl; L.sy = st;
 
       L.el.style.display = '';
       L.stem.style.display = '';
       L.dot.style.display = '';
-      L.el.style.left = left.toFixed(1) + 'px';
-      L.el.style.top = top.toFixed(1) + 'px';
+      L.el.style.left = sl.toFixed(1) + 'px';
+      L.el.style.top = st.toFixed(1) + 'px';
       L.dot.style.left = ax.toFixed(1) + 'px';
       L.dot.style.top = ay.toFixed(1) + 'px';
 
       // 引导线：锚点 → 标签底边中点（可倾斜）
-      const dx = left - ax, dy = top - ay;
+      const dx = sl - ax, dy = st - ay;
       const len = Math.hypot(dx, dy);
       L.stem.style.left = ax.toFixed(1) + 'px';
       L.stem.style.top = ay.toFixed(1) + 'px';
