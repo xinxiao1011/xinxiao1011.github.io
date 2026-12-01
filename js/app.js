@@ -2,6 +2,7 @@ import { TwinViewer } from './viewer.js';
 import { Telemetry, JOINTS } from './telemetry.js';
 import { OrderFlow } from './orders.js';
 import { initDocs } from './docs.js';
+import { initMonitor } from './monitor.js';
 import { initRails } from './rails.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
@@ -154,7 +155,8 @@ async function boot() {
       if (viewer.readJointAngles) telemetry.realJoints = viewer.readJointAngles();
     }, 120);
 
-    bindToolbar(viewer, telemetry);
+    const monitor = initMonitor(viewer);
+    bindDocks(viewer, telemetry, monitor);
     bindInfoCard(viewer);
     viewer.onSelect = mesh => {
       $('hud-sel').textContent = mesh ? mesh.name : '无';
@@ -292,51 +294,81 @@ function bindInfoCard(viewer) {
 }
 
 /* ============================================================
- * 工具栏
+ * 底部控制条（第 179 轮）：启动全流程 / 实时速度 / 监控看板 / 急停
+ * 原来的「动作演示」只是循环播 GLB 机械臂动画、与 15 段工艺无关；
+ * 现在第一个按钮改为真正的流程启动（FlowAction.trigger），运行中再点 = 暂停。
  * ============================================================ */
-function bindToolbar(viewer, telemetry) {
-  $('btn-reset').onclick = () => { viewer.clearSelection(); viewer.overviewView(); };
-  $('btn-focus').onclick = () => { viewer.clearSelection(); viewer.resetView(); };
-  $('btn-clear').onclick = () => viewer.clearSelection();
+function bindDocks(viewer, telemetry, monitor) {
+  const btnFlow = $('btn-flow');
+  const btnEstop = $('btn-estop');
+  const speed = $('flow-speed');
+  const speedVal = $('flow-speed-val');
+  if (!btnFlow) return;
 
-  let wire = false;
-  $('btn-wire').onclick = e => {
-    wire = viewer.toggleWireframe();
-    e.currentTarget.classList.toggle('on', wire);
+  const fa = () => viewer.flowAction;
+  let estop = false;
+  let estopItem = null;
+
+  const refreshFlowBtn = () => {
+    const st = fa() ? fa().state() : null;
+    const active = !!(st && st.active);
+    const paused = !!(st && st.paused);
+    btnFlow.textContent = estop ? '⛔ 急停中 · 请先复位'
+      : (active ? (paused ? '▶ 继续流程' : '⏸ 暂停流程') : '▶ 启动全流程');
+    btnFlow.classList.toggle('on', !estop && active && !paused);
   };
-  let rot = false;
-  $('btn-rotate').onclick = e => {
-    rot = !rot;
-    viewer.setAutoRotate(rot);
-    e.currentTarget.classList.toggle('on', rot);
+  setInterval(refreshFlowBtn, 400);
+
+  btnFlow.onclick = () => {
+    if (estop) {
+      telemetry && telemetry.log('warn', '急停未复位：请先点「↺ 复位急停」再启动');
+      return;
+    }
+    if (!fa()) return;
+    const st = fa().state();
+    if (st.active && st.paused) {
+      fa().trigger();                    // 暂停 → 继续（从冻结帧往下跑）
+      telemetry && telemetry.log('info', '流程继续：' + (st.stageName || ''));
+    } else if (st.active) {
+      fa().stop();                       // 运行中 → 暂停冻结
+      telemetry && telemetry.log('warn', '流程暂停：' + (st.stageName || '') + ' 第 ' + (st.seg + 1) + '/' + st.total + ' 段');
+    } else {
+      fa().trigger();                    // 待机 → 启动 10 段连续工艺
+      telemetry && telemetry.log('info', '启动全流程：十段工艺连续执行（约 ' + Math.round(st.duration || 600) + ' s）');
+    }
+    refreshFlowBtn();
   };
 
-  // 机械臂部件标注开关
-  $('btn-label').onclick = e => {
-    const on = viewer.toggleLabels();
-    e.currentTarget.classList.toggle('on', on);
+  btnEstop.onclick = () => {
+    if (!estop) {
+      estop = true;
+      const st = fa() ? fa().state() : null;
+      if (fa() && st && st.active) fa().stop();
+      estopItem = monitor ? monitor.addFault('安全联锁', '急停按钮触发（流程冻结）', false) : null;
+      telemetry && telemetry.log('warn', '急停触发：流程已冻结，复位后可重新启动');
+      btnEstop.textContent = '↺ 复位急停';
+      btnEstop.classList.add('is-active');
+    } else {
+      estop = false;
+      if (fa() && fa().active) fa().reset();
+      if (monitor && estopItem) monitor.resolveFault(estopItem);
+      telemetry && telemetry.log('info', '急停复位：流程已回待机');
+      btnEstop.textContent = '⏻ 急停';
+      btnEstop.classList.remove('is-active');
+    }
+    refreshFlowBtn();
   };
 
-  // 动作演示
-  const btnPlay = $('btn-play');
-  if (!viewer.animations || !viewer.animations.length) {
-    btnPlay.disabled = true;
-    btnPlay.textContent = '无动作数据';
-  } else {
-    btnPlay.onclick = () => {
-      const on = viewer.setAnimationPlaying(!viewer.animPlaying);
-      btnPlay.textContent = on ? '⏸ 暂停动作' : '▶ 动作演示';
-      btnPlay.classList.toggle('on', on);
-      telemetry.log('info', on ? '机械臂取放循环开始运行' : '机械臂动作已暂停');
-    };
-  }
-  const speeds = [0.5, 1, 1.5, 2];
-  let si = 1;
-  $('btn-speed').onclick = e => {
-    si = (si + 1) % speeds.length;
-    viewer.setAnimationSpeed(speeds[si]);
-    e.currentTarget.textContent = `速度 ${speeds[si].toFixed(1)}×`;
-  };
+  speed.addEventListener('input', () => {
+    const v = viewer.setFlowSpeed(speed.value);
+    speedVal.textContent = v.toFixed(2) + '×';
+  });
+  speed.addEventListener('change', () => {
+    telemetry && telemetry.log('info', '流程速度 → ' + viewer.setFlowSpeed(speed.value).toFixed(2) + '×');
+  });
+  speedVal.textContent = '1.00×';
+
+  refreshFlowBtn();
 }
 
 /* ============================================================
