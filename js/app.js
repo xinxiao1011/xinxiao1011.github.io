@@ -82,15 +82,21 @@ async function boot() {
 
   // 核显 / 软件渲染：加载低模并直接进入性能模式，避免掉到个位数帧率
   // 可用 ?q=high / ?q=low 手动强制画质，默认按显卡自动判定。
-  // 第 180 轮：线上恢复「按显卡自动选模」—— 第 178 轮为了让跨境带宽能加载，把线上强压成
-  // 低模，用户实测画面比本地糊太多。现在线上与本地同画质；网络慢时加 ?q=low 走低模快通道。
+  /* 【第 181 轮 · 清晰度 / 加载速度的平衡】
+   *   · 线上（GitHub Pages）默认用**低模**：首屏比高模少 3.7 MB，跨境慢网络下加载时间约砍半；
+   *     但**不降画质** —— 之前「糊」的主因是性能模式把像素比压到 1（2x 屏上直接糊成块）并关阴影，
+   *     不是低模本身。保留 devicePixelRatio（≤1.75）与阴影后，低模画面也是清楚的，只是几何细节比高模少。
+   *   · ?q=high → 高模（最清楚，首次加载慢）；?q=low → 低模 + 性能模式（最快，弱机/纯看图用）。
+   *   · 本机（127.0.0.1）仍按显卡自动：核显低模 + 性能模式，独显高模。 */
   const forced = new URLSearchParams(location.search).get('q');
+  const online = /(^|\.)github\.io$/i.test(location.hostname);
   const tier = forced === 'high' ? 'high'
     : forced === 'low' ? 'low'
-    : viewer.hardwareTier();
+    : (online ? 'low' : viewer.hardwareTier());
   if (tier === 'low') {
     MODEL_URL = MODEL_LOW;
-    viewer.setLowQuality(true);
+    // 线上默认只换低模、保留全画质；主动 ?q=low 或本机核显才进性能模式
+    if (forced === 'low' || !online) viewer.setLowQuality(true);
   }
   setProgress(10, tier === 'low'
     ? '引擎就绪（轻量模型，约 1.7 MB）…'
