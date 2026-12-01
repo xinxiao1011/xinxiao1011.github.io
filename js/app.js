@@ -82,13 +82,12 @@ async function boot() {
 
   // 核显 / 软件渲染：加载低模并直接进入性能模式，避免掉到个位数帧率
   // 可用 ?q=high / ?q=low 手动强制画质，默认按显卡自动判定。
-  // 第 178 轮：线上（GitHub Pages）默认低模 —— 高模 5.36 MB 在跨境链路上要等几分钟，
-  // 需要高模时加 ?q=high 强制；本机 / 内网仍按显卡自动选择。
+  // 第 180 轮：线上恢复「按显卡自动选模」—— 第 178 轮为了让跨境带宽能加载，把线上强压成
+  // 低模，用户实测画面比本地糊太多。现在线上与本地同画质；网络慢时加 ?q=low 走低模快通道。
   const forced = new URLSearchParams(location.search).get('q');
-  const online = /(^|\.)github\.io$/i.test(location.hostname);
   const tier = forced === 'high' ? 'high'
     : forced === 'low' ? 'low'
-    : (online ? 'low' : viewer.hardwareTier());
+    : viewer.hardwareTier();
   if (tier === 'low') {
     MODEL_URL = MODEL_LOW;
     viewer.setLowQuality(true);
@@ -358,6 +357,15 @@ function bindDocks(viewer, telemetry, monitor) {
     }
     refreshFlowBtn();
   };
+
+  // 标签开关（第 180 轮）：控制 3D 部件标签整层显示 / 隐藏
+  const btnLabel = $('btn-label');
+  if (btnLabel) {
+    btnLabel.onclick = () => {
+      const on = viewer.toggleLabels();
+      btnLabel.classList.toggle('on', on);
+    };
+  }
 
   speed.addEventListener('input', () => {
     const v = viewer.setFlowSpeed(speed.value);
