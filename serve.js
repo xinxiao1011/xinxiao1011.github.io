@@ -45,9 +45,11 @@ function buildId() {
 }
 
 /* 第 183 轮：index.html / js 里的资源地址是 jsDelivr 绝对地址（线上 GitHub Pages 用）；
-   本地 serve.js 服务时改回相对路径，保证离线也能跑。 */
-const CDN_PREFIX = 'https://fastly.jsdelivr.net/gh/xinxiao1011/xinxiao1011.github.io@main/';
-const localize = s => s.split(CDN_PREFIX).join('./');
+   本地 serve.js 服务时改回相对路径，保证离线也能跑。
+   第 184 轮：CDN 版本改用 commit sha（@<sha>）固定内容 —— @main 分支缓存约 12 小时，
+   jsDelivr 会短时间返回旧文件（用户看到的就是「底部 dock 坏了」）。 */
+const CDN_RE = /https:\/\/fastly\.jsdelivr\.net\/gh\/xinxiao1011\/xinxiao1011\.github\.io@[0-9a-z]+\//g;
+const localize = s => s.replace(CDN_RE, './');
 
 // 给相对 import 加版本号
 const bust = (js, B) => localize(js)
