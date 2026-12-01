@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>STL 单件检查</title>
+<style>html,body{margin:0;background:#0e1220;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+
+const W = 1100, H = 900;
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H); renderer.setPixelRatio(1);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x121a26);
+scene.add(new THREE.AmbientLight(0xffffff, 1.4));
+const d1 = new THREE.DirectionalLight(0xffffff, 2.2); d1.position.set(1.4, 2, 1.6); scene.add(d1);
+const d2 = new THREE.DirectionalLight(0x9fc6ff, 1.0); d2.position.set(-1.6, 0.8, -1.2); scene.add(d2);
+
+const SRCQ = new URLSearchParams(location.search).get('src');
+const SRCURL = SRCQ ? (SRCQ.startsWith('/') ? SRCQ : '/' + SRCQ) : '/models/cup_src.stl';
+const geo = await new STLLoader().loadAsync(SRCURL);
+geo.computeBoundingBox();
+const bb0 = geo.boundingBox.clone();
+const size0 = bb0.getSize(new THREE.Vector3());
+const ctr0 = bb0.getCenter(new THREE.Vector3());
+geo.translate(-ctr0.x, -ctr0.y, -ctr0.z);
+geo.computeVertexNormals();
+
+const mat = new THREE.MeshStandardMaterial({ color: 0xb9bfc8, roughness: 0.42, metalness: 0.55 });
+const mesh = new THREE.Mesh(geo, mat);
+scene.add(mesh);
+
+// 三轴参考（长度 = 最大尺寸 * 0.7）
+const L = Math.max(size0.x, size0.y, size0.z) * 0.62;
+scene.add(new THREE.AxesHelper(L));
+
+const maxd = Math.max(size0.x, size0.y, size0.z);
+const cam = new THREE.OrthographicCamera(-maxd / 2, maxd / 2, maxd / 2, -maxd / 2, 0.1, maxd * 20);
+scene.add(cam);
+
+window.__info = { size: size0.toArray(), min: bb0.min.toArray(), max: bb0.max.toArray(), tris: geo.attributes.position.count / 3 };
+
+window.__look = (dir, pad = 1.18, target = [0, 0, 0], half = null) => {
+  const h = (half || maxd / 2) * pad;
+  const asp = W / H;
+  cam.left = -h * asp; cam.right = h * asp; cam.top = h; cam.bottom = -h;
+  cam.position.set(dir[0], dir[1], dir[2]).normalize().multiplyScalar(maxd * 4).add(new THREE.Vector3(...target));
+  cam.up.set(0, 1, 0);
+  cam.lookAt(new THREE.Vector3(...target));
+  cam.updateProjectionMatrix();
+  renderer.render(scene, cam);
+  return true;
+};
+
+window.__zoom = (cx, cy, cz, half, dir) => window.__look(dir, 1.0, [cx, cy, cz], half);
+window.__done = true;
+renderer.render(scene, cam);
+</script>
+</body></html>

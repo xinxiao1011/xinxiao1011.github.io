@@ -1,0 +1,3204 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { buildIRB1200 } from './irb1200.js';
+import { buildAbbArm } from './abbarm.js';
+import { createHmiConsole } from './hmipanel.js';
+import { FlowAction } from './flowaction.js';
+import { buildDispenseValve } from './dispensevalve.js';
+import { buildSprayValve } from './sprayvalve.js';
+import { buildUnloadArm } from './unloadarm.js';
+import { buildUnloadArmSTL } from './unloadarm_stl.js';
+import { buildIRSensors } from './irsensor.js';
+import { buildBlueBrackets } from './bluebracket.js';
+import { buildLightCurtains } from './lightcurtain.js';
+import { buildLabScene } from './labscene.js';
+import { buildBuilding } from './building.js';
+import { VisionPanel } from './visionpanel.js';
+
+/**
+ * TwinViewer —— 数字孪生 3D 视图引擎
+ * 全部依赖本地文件，无任何外网 CDN 请求。
+ */
+
+/**
+ * 机械臂部件标注
+ * node  —— 取该段最有代表性的一件
+ * at    —— 锚点在该件包围盒里的相对位置（0~1），默认取顶面中心；
+ *          长条件（大臂/小臂）取中段，避免两个标签都指到同一个肘部关节。
+ * 锚点会随关节动画一起走，标签始终跟着部件。
+ */
+const ARM_LABELS = [
+  // 底座 = IRB_BASE（第 37 轮按 ABB IRB 1200 真实外形重建：方底板 + 锥筒 + 轴承台，
+  // 侧面接插板）。锚点取柱身中部，避开与回转座的分型线。
+  { text: '底座',     tag: 'BASE',  node: 'IRB_BASE',          at: [0.5, 0.40, 0.5] },
+  { text: '回转座',   tag: 'J1',    node: 'IRB_J1',            at: [0.5, 0.76, 0.5] },
+  { text: '大臂',     tag: 'J2',    node: 'IRB_J2_ARM',        at: [0.5, 0.45, 0.5] },
+  { text: '小臂',     tag: 'J3',    node: 'IRB_J3_FORE',       at: [0.5, 0.52, 0.5] },
+  { text: '腕部',     tag: 'J4·J5', node: 'IRB_J4_WRIST',      at: [0.5, 0.62, 0.5] },
+  // 法兰盘 = 腕部末端的工具安装法兰（ISO 9409-1-50-4-M6，节圆 φ50 / 4×M6 / 2×φ6H7 定位销孔，
+  // 见 ABB IRB 1200 规格书与 ISO 9409-1:2004 圆形法兰标准）。模型里是重建臂的
+  // IRB_J6_FLANGE（白色盘体 Φ0.1585）、IRB_J6_FLANGE_grey（上圈台阶）、
+  // IRB_J6_FLANGE_dark（中心盘）三层，取白色盘体为锚点，标签挂在盘心。
+  { text: '法兰盘',   tag: 'FLANGE', node: 'IRB_J6_FLANGE',    at: [0.5, 0.5, 0.5] },
+  { text: '末端夹爪', tag: 'J6',    node: '补_夹爪_蓝色本体',   at: [0.5, 0.50, 0.5], hideWhen: 'grip' },
+  // 传送带：锚点取带面顶面中点。overOwn 允许标签压在自己轮廓里 ——
+  // 带面是个又长又扁的大盒子，投影包围盒的顶边在远端，正上方的位置必然落在盒内。
+  { text: '传送带',   tag: 'BELT',  node: '工作台_台面04',      at: [0.5, 0.97, 0.5], overOwn: true },
+  // 碰撞块（第 88 轮）：用户悬停截图点名 —— `工作台_工装78` 这个件叫「碰撞块」。
+  // 它就是传送带末端那块**带立边的浅盘**：盘口朝上，远端一条立边把滑到尽头的料块挡住。
+  // 实测（探针 tools/qa/probe_78.js，静止位姿）：世界包围盒 348 × 26 × 239 mm，
+  // y 1.992 ~ 2.018，c(0.915, 2.005, 1.465)；件本身局部尺寸 146 × 11 × 100，
+  // 整机 Scene 带 2.386 倍统一缩放，故世界尺寸是局部的 2.386 倍（不是这件单独放大）。
+  // 旧文档（第 20 轮前后）里这份件写作「末端滑槽 146×100×11、斜置在 y −1.788」，
+  // 那是上一版模型的坐标系与口径；现装配体里它平放在台面上，按用户口径改称「碰撞块」。
+  // 该件已并入 BATCH 合批网格（原件 visible=false，几何与世界矩阵仍在），
+  // 标签按几何包围盒 + matrixWorld 投影，不受合批影响。
+  // 盘面 348 × 239 mm，默认视角投影只有 60 × 35 px，比一个标签窄得多 —— 必须 overOwn，
+  // 否则会被判「压在自身轮廓内」推到臂外侧拉一条长线。
+  // 还必须 ignoreParts：这块盘就压在传送带（台面04）的投影轮廓里，锚点正上方也在这个轮廓内，
+  // 「引导线不许穿别的部件」这条会把所有候选位否掉 —— 实测近景（相机距件 0.9 m）时
+  // 标签被甩到机台右侧、引导线 460 px（和「盖子台」「校准斜台」是同一类问题）。
+  { text: '碰撞块',   tag: 'BUMPER', node: '工作台_工装78',    at: [0.5, 1, 0.5], overOwn: true, ignoreParts: true, renameCn: true },
+  // 紧式夹爪（已撤销）：台面右侧导轨上的一台立式夹紧机构（底座 16 + 压板 145 + 两块竖直夹板 11/99）。
+  // 这条标签的锚点换过三次，每次都落在「下料工位那套旧件」上：
+  //   第 64 轮 工作台_工装19（柱顶板）→ 第 83 轮 工作台_工装11（第一片竖直夹板）
+  //   → 第 83 轮末 工作台_工装99（第二片竖直夹板）。
+  // 第 81 轮把 16 / 145 / 11 随下料机械手整组摘掉，第 85 轮用户又指出最后一片 99
+  // 也是悬空的多余件、要求删除 —— 于是这台机构在场景里已经一件不剩，标签无件可指。
+  // 保留一条指向空处的标签只会误导，故整条撤销（标签数 38 → 37）。
+  // 若日后这个工位补上夹紧机构，在这里加回 { text: '紧式夹爪', tag: 'CLAMP', node: '…' } 即可。
+  // 下料机械手：第 64 轮起改由 js/unloadarm.js 按实拍 1:1 重建（四槽型材立柱 + 柱脚法兰 +
+  // 悬臂 + 立式滑台 + 白指），原 GLB 那组柱子/垫板已在 DROP_PARTS 里整组删除。
+  // 它是程序化件、没有 GLB 节点名，所以标签在下面 buildUnloadArm 之后用 addPartLabel 挂。
+  // 芯片台：四根立柱撑起的一块托板（596×740×716，顶板 y 2.39），板面 2×3 六个方坑
+  // （坑底 工装75/76/77 等 88×7×88 薄片，坑边 L 挡块 工装88/96/98）。
+  // 锚点取顶板上表面中心 → 标签悬在台面上方。
+  { text: '芯片台',   tag: 'STAGE', node: '工作台_工装02',      at: [0.5, 1, 0.5] },
+  // 盒子台（原「芯片盒台」，第 27 轮按用户叫法改名）：紧挨「芯片台」的一台矮台
+  // （596×523×358，顶面 y 2.173），顶面两方盒位凸台（工装142 / 143，各 109×19×109，
+  // 间距 190 mm）+ 三个 L 形挡块（工装95/87/94），四根型材腿。
+  // 与「芯片台」只隔 0.26 m，两个标签会挨得很近 —— 加 overOwn 让它的首选位置
+  // 变成「本体轮廓顶边正上方」，不会被挤到臂外侧去拉长线。
+  { text: '盒子台', tag: 'CASSETTE', node: '工作台_工装03',   at: [0.5, 1, 0.5], overOwn: true },
+  // HMI 控制台：台面后沿的一台斜面操作台（斜面屏 + 右侧 3 颗旋钮），整件一体
+  // （工作台_工装71，167×251×311，顶面 y 0.936），斜面板与旋钮都没有拆分件。
+  // 它紧贴台面后沿的框架，远景时很小 —— overOwn 同样必需，否则会被推到臂外侧拉长线。
+  { text: 'HMI 控制台', tag: 'HMI', node: '工作台_工装71',    at: [0.5, 1, 0.5], overOwn: true },
+  // 末端放置台：台面左侧的一块 362×200 放置平板（板面若干圆形定位凸台，四条腿），
+  // 整件一体（工作台_工装01，y 0.692~0.892）。锚点取板面上表面中心。
+  { text: '末端放置台', tag: 'PLACE', node: '工作台_工装01',  at: [0.5, 1, 0.5], overOwn: true },
+  // 【第 106 轮】原来这里还有「吸盘」「夹爪」两条标签（分别锚在台板腹下 −0.443/0.871 与
+  // −0.193/0.959 那两处，at 用 工装01 的相对锚点）。本轮用户要求把末端放置台上的吸盘与夹爪
+  // 全部下架，两件连固定盘一起删干净了 —— 锚点已经什么都没有，标签留着只会指一团空气，
+  // 所以两条一起摘掉。台面上「末端放置台」那条不受影响。
+  // 【第 111 轮】夹爪重新装回来了 —— 装进末端放置台最右侧的空位（GRIP_SEATED，
+  // 节点名 末端放置台_夹爪01，顶面 2.1274）。这里补一条标签，锚在该件顶面中心正上方。
+  { text: '夹爪', tag: 'GRIPSEAT', node: '末端放置台_夹爪01', at: [0.5, 1, 0.5], overOwn: true },
+  // 【第 112 轮】吸盘也装回来了 —— 装进末端放置台中间的空位（CUP_SEATED，
+  // 节点名 末端放置台_吸盘01_alu / _rubber，轴线世界 x −0.4423 / z 0.8706，顶面 2.1281）。
+  // 标签锚在铝件（吸盘体）顶面中心正上方。
+  { text: '吸盘', tag: 'CUPSEAT', node: '末端放置台_吸盘01_alu', at: [0.5, 1, 0.5], overOwn: true },
+  // 【第 113 轮】喷胶阀 —— 按用户 4 张实拍 1:1 重建（js/sprayvalve.js 程序化件），
+  // 装进末端放置台**最左边的空位**：足板坐坑底、顶面与台面齐平，阀体朝上立起。
+  // 它挂在 this.scene 下（不在 root 里），靠 #buildLabels 的 scene 兜底按节点名找到。
+  { text: '喷胶阀', tag: 'SPRAY', node: '喷胶阀 · 阀体', at: [0.5, 1, 0.5], overOwn: true },
+  // 三色灯：8 件一组（补_三色灯_法兰/底座/立柱/绿/黄/红/顶盖/电缆），
+  // 立柱 y 0.694~1.114，灯段 1.112~1.260，顶盖顶面 y 1.270 —— 取顶盖作锚点，
+  // 标签就自然落在灯头正上方，不必给这 8 件造虚拟包围盒。
+  { text: '三色灯', tag: 'LAMP', node: '补_三色灯_顶盖',   at: [0.5, 1, 0.5] },
+  // 成品桥：台面前沿并排三块一模一样的竖立灰板（工装35 / 36 / 37，各 191×387×506，
+  // 面朝 ±x、沿 x 等距 245 mm 排列，y 1.650~2.037，板上刻着「成品桥」字样 +
+  // 顶部两颗沉孔）。三块各标一条。编号方向以用户实拍为准：**画面左→右 = 3 / 2 / 1**
+  // （最左 −x 那块是成品桥 3，最右 +x 那块是成品桥 1），不是按坐标升序。
+  // 三者间距只有 245 mm，远景时屏幕间距不足一个标签宽 —— 必须 overOwn，
+  // 让每条标签都落在自己那块板的正上方，靠落位算法上下错开，而不是被推去臂外侧拉长线。
+  { text: '成品桥 3', tag: 'BR-3', node: '工作台_工装35', at: [0.5, 1, 0.5], overOwn: true },
+  { text: '成品桥 2', tag: 'BR-2', node: '工作台_工装36', at: [0.5, 1, 0.5], overOwn: true },
+  { text: '成品桥 1', tag: 'BR-1', node: '工作台_工装37', at: [0.5, 1, 0.5], overOwn: true },
+  // 气缸：成品桥后方、架在两根横梁之间（工装57 y2.566 / 工装63 y2.008）的三根平行气缸，
+  // 缸筒 45×41×432，轴线沿 z（从台前沿指向后框架），沿 x 等距约 245 mm 排列。
+  // 每根只有 45 mm 粗、远景屏幕宽度不到一个标签 —— 必须 overOwn，否则会被推到臂外侧拉长线。
+  // 编号方向与成品桥一致（以用户实拍为准）：**画面左→右 = 3 / 2 / 1**
+  // —— 最左（−x）是气缸 3（工装32），最右（+x）是气缸 1（工装33）。
+  { text: '气缸 3', tag: 'CYL-3', node: '工作台_工装32', at: [0.5, 1, 0.5], overOwn: true },
+  { text: '气缸 2', tag: 'CYL-2', node: '工作台_工装31', at: [0.5, 1, 0.5], overOwn: true },
+  { text: '气缸 1', tag: 'CYL-1', node: '工作台_工装33', at: [0.5, 1, 0.5], overOwn: true },
+  // 传送带二：台面后沿那条长槽式输送线（工作台_台面09，1831×387×210，y 1.650~2.037，
+  // 沿 x 从 −1.31 到 0.52，两端圆头端盖、两侧挡边），三根气缸的尾部正好挂在它的前挡边上
+  // （缸筒 z 1.668~2.10 一直伸到挡边 2.07），所以从台前看是"一排气缸尾座压在长槽上沿"。
+  // 它跟「传送带」（台面04，台面右侧那条，带料块）是一条线的前后两段，故按用户叫法命名。
+  // overOwn：又是"又长又扁"的盒子，投影顶边在远端，正上方必然落在自身轮廓内。
+  { text: '传送带二', tag: 'BELT2', node: '工作台_台面09', at: [0.5, 1, 0.5], overOwn: true },
+  // 井升推料台：台面右侧、绿块工件所在的那台小型顶升台
+  // （方块本体 工装05 262×310×430 + 四根 24×24×358 导杆 工装130/131/132/133
+  //   + 顶板 工装13 24×167×167，杆顶与顶板同高 y 2.481）。
+  // 锚点取顶板中心 —— 它是这组最高的一件，标签自然落在整套机构正上方；
+  // 顶板只有 167 mm，远景比一个标签窄得多，必须 overOwn，否则会被推到臂外侧拉长线。
+  { text: '井升推料台', tag: 'PUSH', node: '工作台_工装13', at: [0.5, 1, 0.5], overOwn: true },
+  // 散热器（第 72 轮）：用户指着 工作台_工装10 的特写说「这个部件叫散热器」。
+  // 它就是流程四里被气缸水平推出推料槽的那件 —— 88.3×57.3×88.3 的铝挤型材散热器，
+  // 翅片沿 z 立起、沿 x 等距排列，落在顶板方孔正下方（静止 bb x 0.8631~0.9514 /
+  // y 2.0272~2.0845 / z −0.2095~−0.1212，件心 0.9073/−0.1653）。
+  // 【为什么不 overOwn + ignoreParts】顶板（工装13，y 2.4734~2.4925）正中有 90×90 方孔，
+  // 孔位与件顶几乎完全对齐（差 2.7 mm），俯视/默认视角都能透过方孔看见件顶 ——
+  // 锚点取件顶中心 (at 0.5,1,0.5)，引导线顺着方孔往上就是最短路径，不必豁免遮挡规则。
+  // 【为什么 ignoreParts】件在井筒里、四周被方块本体与四根导杆围住，锚点正上方又还在
+  // 推料台自己的轮廓里 —— 走常规避让规则（标签不许压部件轮廓、引导线不许穿部件）时
+  // 所有候选位都被否掉，标签被甩到台面右下角，引导线拉成 199 px（实测）。
+  // 豁免后气泡就贴在圆点正上方 13 px，一眼看清指的是方孔里那件散热器 ——
+  // 与「吸盘 / 夹爪 / 校准斜台」同一处理方式。
+  // 该件在第 71 轮已从合批里拎出来（#markHeatsink 打 noBatch），
+  // 流程四里会被 FLOW_HEAT 托管搬走 —— 标签按 matrixWorld 每帧投影，会跟着件一起走。
+  { text: '散热器', tag: 'SINK', node: '工作台_工装10', at: [0.5, 1, 0.5], ignoreParts: true },
+  // 加热台：机械臂底座右后侧那台加热工位（工作台_工装72，整件一体 287×287×287，
+  // y 1.650~1.937）：下方深色箱体（正面下沿两块小凸块）、箱顶四根短圆柱、
+  // 圆柱上架一块方角带凸边的加热平板。锚点取平板顶面中心。
+  // 平板 287 mm 见方，远景投影比一个标签窄，必须 overOwn，
+  // 否则会被判"压在自身轮廓内"推到臂外侧拉长线。
+  { text: '加热台', tag: 'HEAT', node: '工作台_工装72', at: [0.5, 1, 0.5], overOwn: true },
+  // 加热台传感器：加热台正前方（z 0.41 → 0.11）那副 **U 形传感器支架**
+  // （工作台_工装85，237×477×290，y 1.650~2.13）：两片竖直板隔出一道长槽夹传感器，
+  // 下端收成一块带两孔的水平底板，用螺栓压在前面的横梁上。
+  // 用户截图就是从支架侧面贴着台面拍的：两根平行扁条 + 中间窄缝 + 底部两孔底板 + 三角过渡。
+  // 锚点取支架顶板中心；支架总宽只有 237 mm、正对镜头时更窄，必须 overOwn。
+  { text: '加热台传感器', tag: 'SENSOR', node: '工作台_工装85', at: [0.5, 1, 0.5], overOwn: true },
+  // 电机：台面左前角外侧、卧置的一台方形法兰电机（工作台_工装07，251×249×532，
+  // c(−1.21, 1.77, 2.44)）。轴向水平、方形法兰朝 −z 端，机身圆柱面沿轴向带细散热筋，
+  // 端面八角凸台 + 放射状风叶盘 —— 与用户实拍（方形法兰 + 圆筒机身 + 圆端面）一致。
+  // 锚点取机身顶面、偏向台面那一端（at z=0.15）：默认视角下这台电机几乎压在画面左缘，
+  // 锚点落在远端能让圆点更靠内、引导线最短（实测 240 px，居中锚点是 263 px）。
+  { text: '电机', tag: 'MOTOR', node: '工作台_工装07', at: [0.5, 1, 0.15], overOwn: true },
+  // 滑桥 1 / 滑桥 2：台面右后侧并排立着的两块长条桥板（533×437×172，竖立、沿 x 伸展，
+  // 板底是两道 H 形支脚）。两件几何完全一致，只有 z 位置不同：工装53 在 z −1.157（靠前），
+  // 工装54 在 z −1.382（靠后），相距 225 mm。
+  // 编号由用户直接指定（第 32 轮截图悬停读数）：**工作台53 = 滑桥1，工作台54 = 滑桥2**，
+  // 与之前"成品桥 / 气缸"按画面左→右编号的口径一致。
+  // 两板只有 225 mm 间距，远景屏幕间距不足一个标签宽 —— 必须 overOwn，
+  // 让两条标签各自落在自己那块板的正上方，靠落位算法上下错开。
+  { text: '滑桥1', tag: 'SLIDE-1', node: '工作台_工装53', at: [0.5, 0.32, 0.5], overOwn: true },
+  { text: '滑桥2', tag: 'SLIDE-2', node: '工作台_工装54', at: [0.5, 1, 0.5], overOwn: true },
+  // 固定台：机械臂底座旁、传送带入料端上方的一块扁平工装板（工作台_工装45，
+  // 363×98×697，y 1.959~2.058，c(0.416, 2.009, 0.122)）。用户点名此件叫「固定台」
+  // （第 39 轮截图悬停读数 + 本轮再次确认）。板面带方形开孔与缺口，是放盒子的台子。
+  // 锚点取板面顶面中心；它紧挨机械臂底座，远景时很小，必须 overOwn 让标签落在自身轮廓正上方。
+  { text: '固定台', tag: 'FIXTURE', node: '工作台_工装45', at: [0.5, 1, 0.5], overOwn: true },
+  // 盖子台（第 70 轮）：用户指着 工作台_工装45 上那张特写说 ——「这个平面叫盖子台」，
+  // 并强调**只指那块平面**，不是整件（整件仍叫「固定台」，上面那条）。
+  // 实测（11×11 竖射线 + 40×40 直方图）：这块板 363×98×697，顶面 95% 的面积是同一张平面
+  // y=2.0100（即流程放盒子那张承料面），只有四周边沿和中后段一处凸台在 2.0578。
+  // 所以锚点直接打到平面上，而不是包围盒顶心（顶心正好落在边沿/凸台上）。
+  // 选点：世界 (0.500, 2.005, −0.100)，落在**主板面的中间偏后** ——
+  //   · 实测这片的平面高度 2.005/2.010（板面本身有 5 mm 的浅台阶），点确实在平面上；
+  //   · 板的中心被那处凸台占着（「固定台」的圆点就在凸台顶 2.0578），
+  //     贴中心放点两条标签只差 9~11 px；挪到这片后相距 25 px，
+  //     近景下相距 250 px 以上，两条标签分得开；
+  //   · 距四周板沿 ≥60 mm，不在倒角（1.993）上。
+  // at 由 matrixWorld 逆变换 + 几何包围盒归一化得到。
+  // ignoreParts：同上一条，锚点正上方仍在自己轮廓内，否则会被甩到板外拉一条长线。
+  { text: '盖子台', tag: 'LID', node: '工作台_工装45', at: [0.7316, 0.4640, 0.1813], ignoreParts: true },
+  // 摄像头：一根竖直长立柱（工作台_工装67，549×1456×358，y 1.650~3.106，
+  // c(0.961, 2.378, 0.760)），从台面一路立到高处，柱顶附近有白色方块状镜头组件。
+  // 用户点名此件叫「摄像头」（本轮截图悬停读数）。锚点取柱顶中心；立柱细长，
+  // 远景投影窄，必须 overOwn 让标签落在柱顶正上方、避免被推到外侧拉长线。
+  { text: '摄像头', tag: 'CAMERA', node: '工作台_工装67', at: [0.5, 1, 0.5], overOwn: true },
+  // 摄像头2：门框横梁上竖挂的小圆柱摄像头（工作台_工装41，68×119×70，y 2.409~2.528，
+  // c(0.012, 2.469, 2.178)）。用户点名此件叫「摄像头2」（本轮截图悬停读数）。
+  // 锚点取柱顶中心；零件很小（Φ约68mm），远景投影极窄，必须 overOwn 让标签落在自身轮廓正上方。
+  { text: '摄像头2', tag: 'CAMERA-2', node: '工作台_工装41', at: [0.5, 1, 0.5], overOwn: true },
+  // 校准斜台（第 69 轮）：用户点名 工作台_工装105 这个件叫「校准斜台」。
+  // 它就是固定台旁那块**楔形斜块**：一块 240×163×454 的底板，中间竖起三角楔，
+  // 斜面沿 +x 抬升（y 1.944 → 2.092），顶端收成一段 2.092 的小平台 ——
+  // 是给工件/托盘做角度基准的斜面工装（实拍截图为深灰斜面 + 侧面两枚沉孔）。
+  // 该件已并入 BATCH 合批网格（原件 visible=false，几何与世界矩阵仍在），
+  // 标签按几何包围盒 + matrixWorld 投影，不受合批影响。
+  // 锚点实测（竖射线打在斜面上，再按 matrixWorld 反算到几何包围盒比例）：
+  //   斜面中段 世界 (0.450, 2.071, 0.709) → at=[0.5237, 0.7805, 0.4997]
+  // 必须 ignoreParts：这块斜台长 454 mm、斜面占比大，锚点正上方仍在自己轮廓里，
+  // 常规规则（标签不许压任何部件轮廓、引导线不许穿部件）会把这个位置否掉，
+  // 标签被甩到左侧拉一条 277 px 的长线（实测 A/B/E 三种参数都是 277~281 px）。
+  // 豁免后气泡就贴在圆点正上方 13 px（引导线 11 px），一眼看清指的是那条斜面 ——
+  // 与「吸盘 / 夹爪」两条同一处理方式。
+  { text: '校准斜台', tag: 'CALIB', node: '工作台_工装105', at: [0.5237, 0.7805, 0.4997], ignoreParts: true },
+];
+
+/**
+ * 传送带输送
+ * deck  —— 带面本体（输送皮带床体），模型坐标 y −1.870~−1.106，顶面 z 0.850
+ * chips —— 带面上的料块（深灰件），这里作为“输送中的芯片”循环搬运
+ *          【第 53 轮】用户点名要求删除带面上这块「小物块」→ 见 #dropBeltChips()：
+ *          原件从场景移除、不再复制，带面保持空载；本表保留是为了描述来源部件
+ *          （盒子台那只盒子仍克隆它们的外形，流程里的「取盒」盒子沿用它们的材质）。
+ * 方向：模型 y 递减（从入料端 → 末端滑槽），换算到 three.js 局部位是 z 递增。
+ */
+const BELT = {
+  deck: '工作台_台面04',
+  chips: ['工作台_工装149', '工作台_工装140'],
+  zStart: 1.125,        // 入料端（局部 z，= −模型 y）
+  zEnd: 1.855,          // 出料端（末端滑槽处）
+  speed: 0.10,          // m/s
+  count: 4,             // 带面上同时存在的料块数
+};
+
+/**
+ * 需要从场景里摘掉的部件（第 47 轮）
+ * 工件_绿块 —— 井升推料台（工装05 + 四根导杆 + 顶板13）左前方那块 76 mm 见方的
+ * 绿色方块（世界中心 ≈ (0.90, 2.05, −0.10)，材质 `工件_绿` #1a8557）。用户实拍
+ * 指出它压在传送带/推料台边上，像多出来的异物，要求删除。
+ *
+ * 它是源模型自带的装饰性「工件」，与流程无关：
+ *   · 夹取对象是 FlowAction 里程序化生成的盒子，不是它；
+ *   · 带面循环输送的料块是 工装149 / 工装140（深灰件，见 BELT.chips）；
+ *   · 没有任何标签 / 工序 / 遥测引用它（只有旧 QA 探针脚本里列过名字）。
+ * 所以在合批前直接从场景图移除，并从 this.meshes 里剔除 —— 部件树、拾取、
+ * 悬浮提示、标签都不会再出现它。
+ */
+/* 第 64 轮：整组删掉原 GLB 的「下料机械手」旧件，由 js/unloadarm.js 按实拍 1:1 重建。
+ * 原旧件是：导轨上的垫板 164 → 146 → 136 → 100 → 方柱 工装34（1.9103~2.4352）→
+ * 柱顶板 144/39/19。它们只是「柱子 + 平板」，与实拍的四槽型材立柱 + 柱脚法兰差得远，
+ * 用户要求删掉这组、在原位重建一台 1:1 的下料机械手。
+ * 保留 工装43（台面上那根 420 mm 导轨）—— 新模型的底板就压在它顶面 (y=1.6979) 上。 */
+const DROP_PARTS = [
+  '工件_绿块',
+  '工作台_工装164', '工作台_工装146', '工作台_工装136', '工作台_工装100',
+  '工作台_工装34', '工作台_工装144', '工作台_工装39', '工作台_工装19',
+  /* 第 81 轮：原 GLB 在下料工位还有一套「窄滑板 工装11 + 轨块 工装145 + 旧爪指 工装16」
+   * 的占位件（工装16 就是那对深灰 L 形爪，实测 179×111×231）。
+   * 新模型已经按这三件的实测位置把滑台与夹爪重建出来，原件必须摘掉，
+   * 否则两套爪指会互相穿插 —— 而且它们是合批网格的一部分，只能在合批前移除。 */
+  '工作台_工装11', '工作台_工装145', '工作台_工装16',
+  /* 第 85 轮：工装99 是一块 25.4 × 238.6 × 129.1 的竖直深灰板（世界
+   * x 1256.9~1282.3 / y 2293.2~2531.8 / z 2119.4~2248.5），与 工装11 并排成对。
+   * 它是那台「紧式夹爪」立式夹紧机构的第二片竖直夹板，而机构的底座 16、压板 145
+   * 与第一片夹板 11 已在第 81 轮随下料机械手整组摘掉 —— 于是它成了场景里唯一
+   * 一块悬空的板：底面 y2293 距台面02 顶面（y1650）有 643 mm 空档，
+   * 45 mm 邻域内没有任何独立件，最近的实体是新下料机械手的立式滑台（x 1127~1181，
+   * 侧向还差 76 mm）。用户指出它多余且无任何连接，故整件删除。 */
+  '工作台_工装99',
+  /* 第 130 轮：用户贴了两张特写截图，要求把台面上那两套「阀岛工装」整套删掉。
+   * 两套是同一族东西：底座 + 一排竖直阀块（每块顶上带一个圆柱形线圈）+ 端头带孔的安装块。
+   *
+   *   A 组（4 阀）：底座 工装15（57×22×95，中心 0.744 / 1.676 / 2.567）
+   *                + 阀块 工装22 / 24 / 25 / 27（各 100×55×18，x 0.796，
+   *                  z 2.499 / 2.545 / 2.590 / 2.635，等距 45 mm）
+   *                台面右前角、导轨 工装43 的里侧。
+   *   B 组（6 阀）：底座 工装09（57×22×190，中心 −1.082 / 1.676 / −1.865）
+   *                + 阀块 工装21 / 23 / 26 / 28 / 29 / 30（各 100×55×18，x −1.134，
+   *                  z −1.955 ~ −1.683，前 4 块一排、后 2 块抬高一阶）
+   *                台面左后角。
+   *
+   * 只删这两套本体：导轨 工装43、台面 台面01/02、以及旁边的下料机械手与信号灯都不动。
+   * 已确认 js/ 与 tools/ 里没有任何代码、标签或流程引用这 12 个件名。 */
+  '工作台_工装15', '工作台_工装22', '工作台_工装24', '工作台_工装25', '工作台_工装27',
+  '工作台_工装09', '工作台_工装21', '工作台_工装23', '工作台_工装26', '工作台_工装28',
+  '工作台_工装29', '工作台_工装30',
+];
+
+export class TwinViewer {
+  constructor(stageEl, opts = {}) {
+    this.stage = stageEl;
+    this.opts = opts;           // { unloadArmAsset } —— 预载好的 STL 资产（第 84 轮）
+    this.meshes = [];
+    this.selected = null;
+    this.wireMode = false;
+    this.ready = false;
+    this.labelsVisible = true;
+    this.labels = null;
+    this.onSelect = null;       // (mesh|null) => void
+    this.onFps = null;          // (fps) => void
+    this.flowAction = null;     // 统一流程动作（吸取夹爪→夹盒→传送带识别→固定台）
+    this.activeOrder = 'order-1';   // 【第 139 轮】HMI 屏幕上正在执行的任务指令
+    // 第 99 轮：手臂外形改成用户提供的 STL（tools/arm_from_stl.js 预烘的 GLB）
+    this.armUrl = './models/abb_arm.glb';
+    this.armScene = null;
+    // 第 101 轮：末端放置台腹下的吸盘换成用户提供的 STL（tools/cup_from_stl.js 预烘的 GLB）
+    /* 【第 106 轮】用户要求把末端放置台上的**全部吸盘与夹爪**下架 —— 既包括第 101 / 102 轮
+     * 按 STL 新加的那两件，也包括模型自带、之前只挖了一部分没清干净的旧件，一件不留。
+     *
+     * 做法：两路 GLB 直接置空（不请求、不建件），并给 FlowAction 一个 toolsRemoved 记号 ——
+     * 它看到这个记号就不生成 FLOW_VAC / FLOW_TOOL 的几何，只留一个**空 group** 占住原来的
+     * 坐标口径。之所以还要留空 group：流程二/五/七 的 IK 要 vacPoint()（吸嘴面的世界坐标）、
+     * 流程一/六/八 要 gripPoint()（爪口中心），这两个点由 group 的世界位置 + 爪指包围盒给出；
+     * 空 group 没有子网格 = 屏幕上什么都不出现，但取放动作的轨迹一个数都不用改。 */
+    this.toolsRemoved = true;
+    this.cupUrl = null;
+    this.cupScene = null;
+    this.gripUrl = null;
+    this.gripScene = null;
+    // 第 109 轮：末端放置台换成用户新导出的「末端放置台平面.STL」（tools/plane_from_stl.js 预烘）。
+    // 与第 105 轮那版的关系：x/z 尺寸与摆位一模一样（362.26 × 180 mm，台面顶 2.1202），
+    // 只是台面是平的 —— 原来那些穴位、安装座、坑全没了，所以台上配件一件都留不住。
+    this.placeTableUrl = './models/place_plane.glb';
+    this.placeTableScene = null;
+    // 第 111 轮：夹爪装进末端放置台最右边的空位（用户给 D:/WorkBuddy/芯片/夹爪.STL）。
+    // 由 tools/grip_seat_from_stl.js 预烘，平移量在烘制阶段就烘进顶点（TX 283.5 / TY 0 / TZ 0），
+    // 运行时只管把它整体挂到 scene 上 —— 与骨架无关，不参与流程动画。
+    this.gripSeatUrl = './models/grip_seated.glb';
+    this.gripSeatScene = null;
+    // 第 112 轮：吸盘装进末端放置台中间的空位（用户给 D:/WorkBuddy/芯片/吸盘.stl）。
+    // 由 tools/cup_seat_from_stl.js 预烘，平移量同样烘进顶点（TX 184.15 / TY 0.3 / TZ 0），
+    // 两份材质（橡胶吸嘴 / 铝件）沿用第 105 轮 cup.glb 的分色口径。
+    this.cupSeatUrl = './models/cup_seated.glb';
+    this.cupSeatScene = null;
+    // 第 109 轮：用户要求把「装在末端放置台上的所有部件」一起删掉。点胶阀是台上最显眼的一件
+    // （竖插在工装06 的 Φ23 座孔里），这里直接不建 —— 置 true 可原样恢复（座孔 工装06 已随
+    // 台体撤掉，恢复时要连它一起加回来）。
+    this.KEEP_VALVE = false;
+
+    // 第 113 轮：喷胶阀（按用户 4 张实拍 1:1 重建，js/sprayvalve.js）
+    // 装配在末端放置台**最左边的空位**：足板坐进坑底、阀体朝上，出胶嘴从坑位中央的槽孔往下穿。
+    // 与夹爪 / 吸盘同一套「从上方放进坑里」的方式，不挂在台板下面。
+    this.SPRAY_VALVE = true;
+    this.sprayValve = null;
+  }
+
+  /* ---------- 初始化渲染环境 ---------- */
+  init() {
+    window.__THREE = THREE;          // 供离线取证脚本（tools/qa）使用
+    this.scene = new THREE.Scene();
+    this.scene.fog = new THREE.Fog(0x0b1220, 34, 96);
+
+    this.camera = new THREE.PerspectiveCamera(45, 1, 0.05, 600);
+    this.camera.position.set(6, 5, 8);
+
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
+    this.stage.appendChild(this.renderer.domElement);
+
+    // 环境光照贴图（让原有材质颜色有正确的反射/高光）
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.envTexture = pmrem.fromScene(new RoomEnvironment(), 0.03).texture;
+    this.scene.environment = this.envTexture;
+    pmrem.dispose();
+
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.09;
+    this.controls.maxPolarAngle = Math.PI * 0.53;
+    this.controls.minDistance = 1;
+    this.controls.maxDistance = 60;
+    this.controls.target.set(0, 1, 0);
+
+    this.#addLights();
+    this.#addGround();
+    this.#bindPicking();
+    this.#bindHover();
+    this.#bindResize();
+    this.#createLabelLayer();
+    /* 【第 141 轮】视觉识别投影面板：3D 视口右上角，扫描那几段把摄像头实时画面投出来 */
+    this.visionPanel = new VisionPanel(this);
+    window.__vision = this.visionPanel;
+    this.#startLoop();
+  }
+
+  /* ---------- 标注图层 ---------- */
+  #createLabelLayer() {
+    const layer = document.createElement('div');
+    layer.className = 'lb-layer';
+    this.stage.appendChild(layer);
+    this.labelLayer = layer;
+  }
+
+  /* ---------- 悬停显示零件名（便于核对零件） ---------- */
+  #bindHover() {
+    const el = this.renderer.domElement;
+    const tip = document.createElement('div');
+    tip.style.cssText = 'position:fixed;z-index:60;display:none;padding:4px 8px;border-radius:5px;' +
+      'background:rgba(4,16,30,.94);border:1px solid rgba(56,189,248,.75);color:#dff4ff;' +
+      'font:600 13px/1.25 "HarmonyOS Sans SC",system-ui,sans-serif;pointer-events:none;' +
+      'white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,.45)';
+    document.body.appendChild(tip);
+    this.hoverTip = tip;
+
+    let raf = 0, px = 0, py = 0, lastName = null;
+    const paint = () => {
+      raf = 0;
+      const r = el.getBoundingClientRect();
+      const ndc = new THREE.Vector2(((px - r.left) / r.width) * 2 - 1, -((py - r.top) / r.height) * 2 + 1);
+      this.raycaster = this.raycaster || new THREE.Raycaster();
+      this.raycaster.setFromCamera(ndc, this.camera);
+      const hit = this.raycaster.intersectObjects(this.meshes, false)[0];
+      if (!hit) { tip.style.display = 'none'; lastName = null; el.style.cursor = ''; return; }
+      // 面板上的实体按钮不并入「HMI 控制台」，要显示自己的名字（启动 / 暂停 / 急停复位 / 自动-手动）
+      const isBtn = !!(hit.object.userData && hit.object.userData.hmiBtn);
+      const isHmi = !isBtn && this.#isHmi(hit.object);
+      /* 【第 139 轮】屏幕上压着「订单一」卡片时，光标变手型、提示点击执行 */
+      const orderId = (hit.uv && this._hmiBuilt) ? this._hmiBuilt.hitTest(hit.uv.x, hit.uv.y) : null;
+      const nm = orderId ? '订单一 · 点击执行'
+        : isHmi ? 'HMI 控制台'
+        : (hit.object.userData.cn || hit.object.name || '(未命名)');
+      el.style.cursor = (isHmi || orderId) ? 'pointer' : '';
+      if (nm !== lastName) { tip.textContent = nm; lastName = nm; }
+      tip.style.display = 'block';
+      tip.style.left = Math.min(px + 16, window.innerWidth - tip.offsetWidth - 8) + 'px';
+      tip.style.top = (py + 18) + 'px';
+    };
+    el.addEventListener('pointermove', e => {
+      px = e.clientX; py = e.clientY;
+      if (!raf) raf = requestAnimationFrame(paint);
+    });
+    el.addEventListener('pointerleave', () => { tip.style.display = 'none'; lastName = null; el.style.cursor = ''; });
+  }
+
+  /* 第 145 轮：站房剖视开关。关掉后外壳永远完整（看「一整栋房子」）。 */
+  toggleBuildingShell() {
+    if (!this.building) return false;
+    this.building.state.cutaway = !this.building.state.cutaway;
+    return this.building.state.cutaway;
+  }
+
+  #addLights() {
+    const key = new THREE.DirectionalLight(0xffffff, 2.4);
+    key.position.set(9, 13, 7);
+    key.castShadow = true;
+    // 第 99 轮：手臂换成 STL 实体后（大块平面 + 平滑法线）在 1024 阴影贴图下满身斜纹自阴影，
+    // 提到 2048 并给一点 normalBias（1 cm）后才干净；其它部件观感不变。
+    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.camera.near = 1;
+    key.shadow.camera.far = 60;
+    const s = 14;
+    key.shadow.camera.left = -s; key.shadow.camera.right = s;
+    key.shadow.camera.top = s; key.shadow.camera.bottom = -s;
+    key.shadow.bias = -0.0008;
+    key.shadow.normalBias = 0.01;
+    this.scene.add(key);
+
+    this.scene.add(new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 0.85));
+
+    const fill = new THREE.DirectionalLight(0x38bdf8, 0.55);
+    fill.position.set(-9, 7, -8);
+    this.scene.add(fill);
+  }
+
+  #addGround() {
+    this.grid = new THREE.GridHelper(44, 44, 0x1e4a6e, 0x13263c);
+    this.grid.position.y = -0.012;
+    this.scene.add(this.grid);
+
+    const shadowCatcher = new THREE.Mesh(
+      new THREE.PlaneGeometry(60, 60),
+      new THREE.ShadowMaterial({ opacity: 0.38 })
+    );
+    shadowCatcher.rotation.x = -Math.PI / 2;
+    shadowCatcher.receiveShadow = true;
+    this.scene.add(shadowCatcher);
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(4.1, 4.24, 72),
+      new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.22, side: THREE.DoubleSide })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.006;
+    this.ring = ring;
+    this.scene.add(ring);
+  }
+
+  #bindResize() {
+    const fit = () => {
+      const w = this.stage.clientWidth || 1;
+      const h = this.stage.clientHeight || 1;
+      this.camera.aspect = w / h;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(w, h, false);
+      /* 第 129 轮：还没被用户手动调过视角时，窗口一变就按新画幅重新取景，
+       * 保证「工作台全身」在任何窗口比例下都装得下；用户一旦拖动过，就再也不动它。 */
+      if (this._autoFrame && this.root) this.resetView();
+    };
+    this._fit = fit;
+    window.addEventListener('resize', fit);
+    if (window.ResizeObserver) new ResizeObserver(fit).observe(this.stage);
+    fit();
+  }
+
+  #bindPicking() {
+    const el = this.renderer.domElement;
+    let down = null;
+    el.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
+    el.addEventListener('pointerup', e => {
+      if (!down) return;
+      const moved = Math.hypot(e.clientX - down[0], e.clientY - down[1]);
+      down = null;
+      if (moved > 6) return;                     // 拖拽旋转不算点击
+      const r = el.getBoundingClientRect();
+      const ndc = new THREE.Vector2(
+        ((e.clientX - r.left) / r.width) * 2 - 1,
+        -((e.clientY - r.top) / r.height) * 2 + 1
+      );
+      this.raycaster = this.raycaster || new THREE.Raycaster();
+      this.raycaster.setFromCamera(ndc, this.camera);
+      const hit = this.raycaster.intersectObjects(this.meshes, false)[0];
+      // HMI 斜面控制面板按钮：点击触发对应流程动作
+      if (hit && hit.object.userData && hit.object.userData.hmiBtn) {
+        this.#triggerHmiBtn(hit.object.userData.hmiBtn);
+        return;
+      }
+      /* 【第 139 轮】HMI 屏幕：只有点中「订单一」卡片才下发订单并启动流程。
+       * 射线命中会给 uv（原点在屏幕左下），交给屏幕自己做像素级矩形判定，
+       * 保证「看到的那张卡片」就是「能点的那块区域」。 */
+      if (hit && hit.object.userData && hit.object.userData.hmiScreen) {
+        const uv = hit.uv;
+        const id = (uv && this._hmiBuilt) ? this._hmiBuilt.hitTest(uv.x, uv.y) : null;
+        if (id) this.#runOrder(id);
+        else this.#showActionToast('屏幕上只有一条任务指令：点「<b>订单一</b>」卡片即下发并启动十段流程', true);
+        return;
+      }
+      hit ? this.select(hit.object) : this.clearSelection();
+    });
+  }
+
+  #isHmi(obj) {
+    // 沿父链上溯：点中面板 / 黑框 / 屏幕 / 按钮都算在 HMI 控制台上（只用于悬停提示与光标）
+    let o = obj;
+    while (o) {
+      if (o.name === '工作台_工装71' || o.name === 'HMI' || o.name === 'HMI_PANEL') return true;
+      o = o.parent;
+    }
+    return false;
+  }
+
+  /* ---------- 【第 139 轮】点屏幕上的「订单一」= 下发订单并启动十段全流程 ---------- */
+  #runOrder(orderId) {
+    const fa = this.flowAction;
+    if (!fa) return;
+    const list = (this._hmiBuilt && this._hmiBuilt.orders) || [];
+    const order = list.find(o => o.id === orderId) || { id: orderId, name: '订单一' };
+
+    if (fa.active && !fa.paused) {
+      const st = fa.state();
+      this.#showActionToast(`<b>${order.name}</b> 正在执行 · ${st.stageName} 第 ${st.seg + 1}/${st.total} 段`, true);
+      return;
+    }
+    this.activeOrder = order.id;
+    window.__telemetry && window.__telemetry.log('info',
+      `订单下发：${order.name}（${order.id}）→ 十段全流程，标准节拍 10:00，机器人随即开始执行`);
+    this.#triggerHmiBtn('start');
+  }
+
+  /* ---------- HMI 斜面控制面板：按钮触发统一流程 ---------- */
+  #triggerHmiBtn(action) {
+    if (!this.flowAction) return;
+    const fa = this.flowAction;
+    if (action === 'start') {
+      const resuming = fa.paused;             // 暂停中再按 = 继续，不重头开始
+      const started = fa.trigger();
+      if (started) {
+        this.clearSelection();
+        if (resuming) {
+          const st = fa.state();
+          this.#showActionToast(`<b>继续运行</b> · 从暂停处接着执行（${st.stageName} 第 ${st.seg + 1}/${st.total} 段）`, true);
+          window.__telemetry && window.__telemetry.log('info',
+            `流程继续：从 ${st.stageName} 第 ${st.seg + 1}/${st.total} 段接着执行（暂停期间未复位）`);
+        } else {
+          this.#showActionToast('已下发订单「<b>订单一</b>」：<b>流程一</b> 夹爪取盒 → 固定台；<b>流程二</b> 吸盘取盖 → 取芯片 → 盖子台；<b>流程三</b> 点胶阀 → 芯片涂胶；<b>流程四</b> 气缸水平推出散热器 → 传送带识别 → 斜面校准 → 贴到涂胶芯片；<b>流程五</b> 换吸盘 → 压紧散热器与芯片 → 吸盘归位；<b>流程六</b> 换夹爪 → 夹走散热器（芯片随件）→ 加热台 25 秒 → 台面01 等 10 秒 → 放进空盒；<b>流程七</b> 换吸盘 → 取盖子台盒盖 → 扣到固定台的盒子上 → 吸盘归位；<b>流程八</b> 换夹爪 → 夹住固定台上已盖盖的盒子 → 搬上传送带 → 夹爪归位；<b>流程九</b> 传送带送盒 → 撞碰撞块停位 → 下料机械手右转 90° 夹取 → 左转 90° 放上传送带二；<b>流程十</b> 传送带二送盒 → 摄像头2 识别 → 气缸1 推入成品桥1 → 顺斜槽滑到最末端', true);
+          this.#updateHmiPanel('运行中', 'start');
+        }
+        if (this.hoverTip) this.hoverTip.style.display = 'none';
+      }
+    } else if (action === 'stop') {
+      // 暂停：所有部件停在当前动作帧，不复位、不回位
+      if (fa.stop()) {
+        const st = fa.state();
+        this.#showActionToast(`<b>流程已暂停</b> · 各部件停在当前位置（${st.stageName} 第 ${st.seg + 1}/${st.total} 段），点「启动」可从此处继续`, true);
+        this.#updateHmiPanel('已暂停', 'stop');
+        window.__telemetry && window.__telemetry.log('warn',
+          `流程暂停：${st.stageName} 第 ${st.seg + 1}/${st.total} 段原地冻结（未复位），可按「启动」继续`);
+      }
+    } else if (action === 'reset') {
+      fa.reset();
+      this.#showActionToast('流程已复位', true);
+      this.#updateHmiPanel('待机', 'reset');
+    } else if (action === 'auto') {
+      // 实体面板上的黑色转换开关：自动 / 手动。孪生体里没有真正的「手动」分支，
+      // 这里只切换模式标识并给出提示，不改流程行为。
+      this._hmiAuto = !this._hmiAuto;
+      const mode = this._hmiAuto ? '自动' : '手动';
+      this.#showActionToast(`HMI 转换开关 → <b>${mode}</b> 模式` +
+        (this._hmiAuto ? '（流程按脚本自动执行）' : '（手动模式下流程仍由「启动」触发，单步操作暂未开放）'), true);
+      window.__telemetry && window.__telemetry.log('info', `HMI 转换开关切到「${mode}」模式`);
+    }
+  }
+
+  /* ---------- 构建 HMI 斜面控制面板（第 100 轮：按实体照片 1:1 重建） ----------
+   * 面板仍贴在 HMI 控制台（工作台_工装71）的正面大斜面上：
+   *   斜面法线 (0.831, 0.556, 0)，中心 (1.168, 2.056, -2.029)，铺满 0.742 × 0.443。
+   *
+   * 用户第 100 轮要求：把这块面板按实体 HMI 照片 1:1 重做，所有部件以照片为准。
+   * 做法：
+   *   1) 对实体照片做透视校正（屏幕四角最小面积矩形 → 单应矩阵 → 整幅重采样），
+   *      在正视图上量出全部比例，写进 js/hmipanel.js 的 HMI_SPEC；
+   *   2) 控制台本体由灰改白（实体是白色机箱）—— 材质是 143 个 mesh 共用的
+   *      「新_深灰件」，所以必须 clone 一份再改，否则整站变白；
+   *   3) 摘掉原模型右侧那 3 颗凸起的旧旋钮（沿面板法线 d>4mm 且落在面板 2D 范围内的
+   *      三角面删掉），否则会被新的白色面板顶出来；
+   *   4) 新建「白色面板 + 黑色 HMI 本体 + 屏幕 + 右侧 4 颗实体元件」。
+   *
+   * 实体照片上是四颗元件：急停蘑菇头（红帽/黄底圈/白色复位箭头）、黑色转换开关
+   * （镀铬圈）、绿色按钮、红色按钮。原来屏幕里画的那 3 个虚拟按钮取消，功能改由
+   * 实体按钮承担：绿→启动、红→暂停、急停→复位、旋钮→自动/手动。
+   * 屏幕只做状态显示（跟实机一致），点击屏幕/面板仍等同「启动」，沿用原来的引导文案。
+   */
+  #buildHmiPanel() {
+    const built = createHmiConsole({ THREE, faceW: 0.742, faceH: 0.443 });
+    const g = built.group;
+
+    // 贴到正面大斜面：正交基对齐，面板底边水平、内容正立
+    g.position.set(1.168, 2.056, -2.029);
+    const xAxis = new THREE.Vector3(0, 0, -1);            // 局部 +X = 视觉右（世界 -z）
+    const yAxis = new THREE.Vector3(-0.5562, 0.8310, 0);  // 局部 +Y = 斜面视觉上方
+    const zAxis = new THREE.Vector3(0.8310, 0.5562, 0);   // 局部 +Z = 斜面法线
+    g.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis));
+    this.scene.add(g);
+    g.updateMatrixWorld(true);
+
+    // 控制台本体：改白 + 切除旧旋钮（要在面板坐标系建好之后，才能算法线方向的距离）
+    this.#dressHmiConsole(g);
+
+    this.hmiPanel = g;
+    this._hmiBuilt = built;
+    this._hmiCv = built.canvas;
+    this._hmiCtx = built.ctx;
+    this._hmiScreen = built.screen;
+    this._hmiBtns = built.buttons;
+    for (const m of built.meshes) this.meshes.push(m);
+    this.#updateHmiPanel('待机', 'reset');
+  }
+
+  /* ---------- 控制台本体：由灰改白，并摘掉右侧 3 颗旧旋钮 ----------
+   * 旧旋钮是 工作台_工装71 几何的一部分（整件一个 mesh），凸出斜面 4mm 以上。
+   * 新的白色面板只有 16mm 厚，盖不住它们，会从面板里戳出来，所以必须从几何上删掉。
+   * 删除判据：三角面重心在面板局部系里 z>4mm，且在面板 2D 范围（|x|<0.40, |y|<0.26）内。
+   * 实测这一步删掉 626 / 1042 个三角面，正面本体完好（被面板完全盖住，看不到缺口）。
+   */
+  #dressHmiConsole(panelGroup) {
+    const host = this.root.getObjectByName('工作台_工装71');
+    if (!host || host.userData.hmiDressed) return;
+    host.userData.hmiDressed = true;
+
+    // 材质独立：原来是 143 个 mesh 共用的「新_深灰件」，直接改会把整站刷白
+    const mat = host.material.clone();
+    mat.name = 'HMI_白壳';
+    if (mat.color) mat.color.setHex(0xe9e8e4);
+    if ('roughness' in mat) mat.roughness = 0.62;
+    if ('metalness' in mat) mat.metalness = 0.04;
+    host.material = mat;
+
+    const geo = host.geometry;
+    if (!geo || !geo.attributes.position) return;
+    const pos = geo.attributes.position, nrm = geo.attributes.normal, uv = geo.attributes.uv;
+    const idx = geo.index;
+    const nTri = idx ? idx.count / 3 : pos.count / 3;
+    const inv = new THREE.Matrix4().copy(panelGroup.matrixWorld).invert();
+    const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), g = new THREE.Vector3();
+
+    const kept = [];
+    let cut = 0;
+    for (let t = 0; t < nTri; t++) {
+      const i0 = idx ? idx.getX(t * 3) : t * 3;
+      const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+      const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+      A.fromBufferAttribute(pos, i0); B.fromBufferAttribute(pos, i1); C.fromBufferAttribute(pos, i2);
+      g.copy(A).add(B).add(C).multiplyScalar(1 / 3).applyMatrix4(host.matrixWorld).applyMatrix4(inv);
+      const inFace = Math.abs(g.x) < 0.40 && Math.abs(g.y) < 0.26;
+      if (inFace && g.z > 0.004) { cut++; continue; }   // 旧旋钮 / 凸起条带
+      kept.push(i0, i1, i2);
+    }
+    if (!cut) return;
+
+    const np = new Float32Array(kept.length * 3);
+    const nn = nrm ? new Float32Array(kept.length * 3) : null;
+    const nu = uv ? new Float32Array(kept.length * 2) : null;
+    for (let i = 0; i < kept.length; i++) {
+      const v = kept[i];
+      np[i * 3] = pos.getX(v); np[i * 3 + 1] = pos.getY(v); np[i * 3 + 2] = pos.getZ(v);
+      if (nn) { nn[i * 3] = nrm.getX(v); nn[i * 3 + 1] = nrm.getY(v); nn[i * 3 + 2] = nrm.getZ(v); }
+      if (nu) { nu[i * 2] = uv.getX(v); nu[i * 2 + 1] = uv.getY(v); }
+    }
+    const ng = new THREE.BufferGeometry();
+    ng.setAttribute('position', new THREE.BufferAttribute(np, 3));
+    if (nn) ng.setAttribute('normal', new THREE.BufferAttribute(nn, 3));
+    if (nu) ng.setAttribute('uv', new THREE.BufferAttribute(nu, 2));
+    ng.computeBoundingBox(); ng.computeBoundingSphere();
+    host.geometry = ng;
+    console.info('[Twin] HMI 控制台改白：切除旧旋钮三角面', cut, '个，剩余', kept.length / 3);
+  }
+
+  /* ---------- 刷新面板状态屏（屏幕常亮，内容与实机一样只做显示） ---------- */
+  #updateHmiPanel(text, state = 'reset') {
+    if (this._hmiBuilt) { this._hmiBuilt.setStatus(text, state); return; }
+  }
+
+  #bindFlowAction() {
+    if (!this.flowAction) return;
+    // 阶段提示条
+    const toast = document.createElement('div');
+    toast.className = 'action-toast';
+    toast.style.display = 'none';
+    this.stage.appendChild(toast);
+    this.actionToast = toast;
+    let hideTimer = null;
+
+    this.flowAction.onStart = () => {
+      this.#showActionToast('流程启动：法兰盘接近末端放置台', true);
+      window.__telemetry && window.__telemetry.log('info', '统一流程启动：流程一（夹爪取盒→固定台）');
+    };
+    this.flowAction.onPhase = (label, idx, total) => {
+      const fa = this.flowAction;
+      const sn = ['流程一', '流程二', '流程三', '流程四', '流程五', '流程六', '流程七', '流程八', '流程九', '流程十'][fa.stage] || '';
+      this.#showActionToast(`<b>${sn} · ${idx + 1}/${total}</b> ${label}`, true);
+      if (this._hmiBuilt) this._hmiBuilt.setPhase(sn, `${idx + 1}/${total}`, label);
+    };
+    /* 第 124 轮：转身相位（启动先右转 / 收尾左转回待机）单独播报，段号不动 */
+    this.flowAction.onTurn = (label) => {
+      this.#showActionToast(`<b>${label}</b>`, true);
+      if (this._hmiBuilt) this._hmiBuilt.setPhase('', '', label);
+      window.__telemetry && window.__telemetry.log('info', label);
+    };
+    this.flowAction.onStageChange = (stage) => {
+      if (stage === 1) {
+        this.#showActionToast('<b>流程一完成</b> · 直接进入流程二：吸盘取盖 → 取芯片 → 盖子台', true);
+        window.__telemetry && window.__telemetry.log('info', '流程一完成，无缝衔接流程二（吸取盒盖/芯片）');
+      } else if (stage === 2) {
+        this.#showActionToast('<b>流程二完成</b> · 直接进入流程三：点胶阀取阀 → 芯片涂胶 → 放回', true);
+        window.__telemetry && window.__telemetry.log('info', '流程二完成，无缝衔接流程三（回吸式点胶阀涂胶）');
+      } else if (stage === 3) {
+        this.#showActionToast('<b>流程三完成</b> · 直接进入流程四：气缸向左推出散热器 → 传送带 → 校准 → 贴装', true);
+        window.__telemetry && window.__telemetry.log('info', '流程三完成，无缝衔接流程四（取散热器→校准→贴装到涂胶芯片）');
+      } else if (stage === 4) {
+        this.#showActionToast('<b>流程四完成</b> · 直接进入流程五：换吸盘 → 压紧散热器与芯片 → 归位', true);
+        window.__telemetry && window.__telemetry.log('info', '流程四完成，无缝衔接流程五（吸盘压紧散热器与芯片）');
+      } else if (stage === 5) {
+        this.#showActionToast('<b>流程五完成</b> · 直接进入流程六：夹爪夹走散热器（芯片随件）→ 加热台 25 秒 → 台面01 等 10 秒 → 放进空盒', true);
+        window.__telemetry && window.__telemetry.log('info', '流程五完成，无缝衔接流程六（散热器加热→静置→入盒）');
+      } else if (stage === 6) {
+        this.#showActionToast('<b>流程六完成</b> · 直接进入流程七：换吸盘 → 取盖子台盒盖 → 扣到固定台的盒子上 → 吸盘归位', true);
+        window.__telemetry && window.__telemetry.log('info', '流程六完成，无缝衔接流程七（吸盘取盖→扣盖到固定台盒子）');
+      } else if (stage === 7) {
+        this.#showActionToast('<b>流程七完成</b> · 直接进入流程八：换夹爪 → 夹住固定台上已盖盖的盒子 → 搬上传送带 → 夹爪归位', true);
+        window.__telemetry && window.__telemetry.log('info', '流程七完成，无缝衔接流程八（夹爪搬盒上传送带）');
+      } else if (stage === 8) {
+        this.#showActionToast('<b>流程八完成</b> · 直接进入流程九：传送带送盒 → 撞碰撞块停机 → 下料机械手右转 90° 夹取 → 左转 90° 放到传送带二', true);
+        window.__telemetry && window.__telemetry.log('info', '流程八完成，无缝衔接流程九（传送带送盒→下料机械手夹取→放上传送带二）');
+      } else if (stage === 9) {
+        this.#showActionToast('<b>流程九完成</b> · 直接进入流程十：传送带二送盒 → 摄像头2 识别 → 气缸1 推入成品桥1 → 顺斜槽滑到最末端', true);
+        window.__telemetry && window.__telemetry.log('info', '流程九完成，无缝衔接流程十（摄像头2识别→气缸1推入成品桥1）');
+      }
+    };
+    this.flowAction.onToolPicked = () => {
+      window.__telemetry && window.__telemetry.log('info', '夹爪部件吸取完成，已安装到法兰盘');
+    };
+    this.flowAction.onToolReturned = () => {
+      window.__telemetry && window.__telemetry.log('info', '夹爪部件已放回末端放置台');
+    };
+    this.flowAction.onVacPicked = () => {
+      window.__telemetry && window.__telemetry.log('info', '吸盘部件吸取完成，已安装到法兰盘');
+    };
+    this.flowAction.onLidSeated = () => {
+      window.__telemetry && window.__telemetry.log('info', '盒盖已放到盖子台中间格');
+    };
+    this.flowAction.onChipSeated = () => {
+      window.__telemetry && window.__telemetry.log('info', '芯片已放到盖子台最左格');
+    };
+    this.flowAction.onValvePicked = () => {
+      window.__telemetry && window.__telemetry.log('info', '回吸式点胶阀吸取完成：法兰盘已压住阀顶，整支阀随腕部抬离座孔');
+    };
+    this.flowAction.onValveReturned = () => {
+      window.__telemetry && window.__telemetry.log('info', '点胶阀已插回末端放置台座孔，涂胶完成');
+    };
+    this.flowAction.onHeatPicked = () => {
+      window.__telemetry && window.__telemetry.log('info', '推料气缸伸出：散热器（工装10）被水平推出推料槽，落上传送带');
+    };
+    this.flowAction.onHeatCalibrated = () => {
+      window.__telemetry && window.__telemetry.log('info', '散热器已贴到校准斜台斜面，位置校准完成');
+    };
+    this.flowAction.onHeatSeated = () => {
+      window.__telemetry && window.__telemetry.log('info', '散热器已贴装到盖子台上涂满胶的芯片');
+    };
+    this.flowAction.onHeatBonded = () => {
+      window.__telemetry && window.__telemetry.log('info', '吸盘下压 1.8 mm：散热器底面压到胶线顶（2.0184），芯片与散热器压紧完成');
+    };
+    this.flowAction.onBeltRun = () => {
+      window.__telemetry && window.__telemetry.log('info', '摄像头识别阶段：传送带短转');
+    };
+    // —— 流程六：散热器加热 → 静置 → 入盒
+    this.flowAction.onHeat6Picked = () => {
+      window.__telemetry && window.__telemetry.log('info', '夹爪夹住盖子台上的散热器：芯片已与散热器粘合，随件一起搬走');
+    };
+    this.flowAction.onHeat6Heated = () => {
+      window.__telemetry && window.__telemetry.log('info', '散热器已放到加热台盘面，开始加热（25 秒）');
+    };
+    this.flowAction.onHeat6HeatDone = () => {
+      window.__telemetry && window.__telemetry.log('info', '加热 25 秒完成，夹爪重新夹取散热器');
+    };
+    this.flowAction.onHeat6TabPlaced = () => {
+      window.__telemetry && window.__telemetry.log('info', '散热器已放到台面01（加热台前方），静置 10 秒');
+    };
+    this.flowAction.onHeat6TabDone = () => {
+      window.__telemetry && window.__telemetry.log('info', '静置 10 秒完成，夹爪重新夹取散热器');
+    };
+    this.flowAction.onHeat6Boxed = () => {
+      window.__telemetry && window.__telemetry.log('info', '散热器（连着芯片）已放入盖子台上的空盒');
+    };
+    // —— 流程七：吸盘取盖 → 扣到固定台的盒子上 → 吸盘归位
+    this.flowAction.onLid7Picked = () => {
+      window.__telemetry && window.__telemetry.log('info', '吸盘吸住盖子台中间格的盒盖（108.6×19.1×108.6）');
+    };
+    this.flowAction.onLid7Capped = () => {
+      window.__telemetry && window.__telemetry.log('info', '盒盖已扣到固定台那只盒子的口沿上（盖底 2.1271 / 口沿 2.1269）');
+    };
+    // —— 流程八：夹住固定台上已盖盖的盒子 → 搬上传送带 → 夹爪归位
+    this.flowAction.onBox8Picked = () => {
+      window.__telemetry && window.__telemetry.log('info', '夹爪夹住固定台上已盖盖的盒子（外廓 109.76 / 总高 136.21，爪口 113.2 mm）');
+    };
+    this.flowAction.onBox8Placed = () => {
+      window.__telemetry && window.__telemetry.log('info', '盒子（连着盒盖）已放到传送带带面（盒底 2.0088）');
+    };
+    // —— 流程九：传送带送盒 → 撞碰撞块 → 下料机械手右转 90° 夹取 → 左转 90° 放上传送带二
+    this.flowAction.onBox9Picked = () => {
+      window.__telemetry && window.__telemetry.log('info', '下料机械手白爪已夹住带面上的盒子（爪口 108 mm，盒 110 mm），开始随臂搬运');
+    };
+    this.flowAction.onBox9Placed = () => {
+      window.__telemetry && window.__telemetry.log('info', '盒子已放到「传送带二」（台面09）带面上（盒底 2.0364），下料机械手收回常驻方位');
+    };
+    // —— 流程十：传送带二送盒 → 摄像头2 识别 → 气缸1 推入成品桥1
+    this.flowAction.onBox10Scanned = () => {
+      window.__telemetry && window.__telemetry.log('info', '摄像头2（工装41）识别完成：盒已判为成品，传送带二继续输送');
+    };
+    this.flowAction.onBox10Pushed = () => {
+      window.__telemetry && window.__telemetry.log('info', '气缸1（工装33）把盒子推入「成品桥1」（工装37），推杆开始缩回');
+    };
+    this.flowAction.onBox10Slid = () => {
+      window.__telemetry && window.__telemetry.log('info', '盒子顺成品桥1 的斜槽（10°）滑到最末端，前棱顶住末端挡边 2.7550 停住');
+    };
+    this.flowAction.onDone = () => {
+      this.#showActionToast('流程全部完成：盒子→固定台→（散热器入盒·扣盖）→传送带→碰撞块停位→下料机械手夹取→传送带二→摄像头2 识别→气缸1 推入成品桥1→顺斜槽滑到最末端', true);
+      /* 【第 139 轮】完成这一帧把屏幕计时补到终点：进度条只按 10 Hz 刷，
+       * 最后一帧不一定刷得上，否则会停在「97% · 09:41」这种半路数。 */
+      const dur = this.flowAction.totalDur || this.flowAction.elapsed;
+      if (this._hmiBuilt) this._hmiBuilt.setProgress(1, { elapsed: dur, dur });
+      this.#updateHmiPanel('完成·待机', 'reset');
+      window.__telemetry && window.__telemetry.log('info', '十段流程全部完成：盒子经摄像头2 识别后由气缸1 推入「成品桥1」（工装37），顺斜槽滑到最末端挡住');
+    };
+    this.flowAction.onStop = () => {
+      const st = this.flowAction.state();
+      if (this._hmiBuilt) this._hmiBuilt.setProgress(st.elapsed / (st.duration || 600), { elapsed: st.elapsed, dur: st.duration });
+    };
+    this.flowAction.onReset = () => {
+      if (this._hmiBuilt) this._hmiBuilt.setProgress(0, { elapsed: 0 });
+    };
+  }
+
+  #showActionToast(html, autoHide = true) {
+    const t = this.actionToast;
+    if (!t) return;
+    t.innerHTML = html;
+    t.style.display = 'block';
+    clearTimeout(this._toastTimer);
+    if (autoHide) this._toastTimer = setTimeout(() => { t.style.display = 'none'; }, 2600);
+  }
+
+  #startLoop() {
+    let frames = 0, last = performance.now();
+    let firstFrame = true;
+    const clock = new THREE.Clock();
+    const loop = () => {
+      requestAnimationFrame(loop);
+      /* 【第 139 轮】dt 上限 50 ms：标签页切到后台 / 长时间阻塞后，Clock.getDelta() 会返回
+       * 几秒甚至几分钟的差值，直接喂给流程会让机器人「一帧瞬移几个流程」。钳住即可 —
+       * 60 fps 下正常帧 16 ms，碰不到这个上限，观感无变化。 */
+      const dt = Math.min(clock.getDelta(), 0.05);
+      if (this.mixer) this.mixer.update(dt);
+      /* 第 1 帧 mixer 会把 RIG_J1~J6 写回 GLB 烘焙的旧姿态（t=0），所以零位要在这之后补一次，
+       * 否则打开页面看到的还是「大臂小臂夹成锐角」的旧斜姿（见 FlowAction.applyRest）。
+       * 渲染循环比 FlowAction 构造更早启动，所以要等到 flowAction 就绪那一帧才补。 */
+      if (firstFrame && this.flowAction) {
+        firstFrame = false;
+        this.flowAction.applyRest();
+      }
+      // 工艺流程节拍时钟：只在动画播放时累加（与动画同为 LoopRepeat）。
+      // 订单看板据此把 7 道工序对齐到真实动作相位；暂停时由看板的墙钟接管。
+      if (this.animPlaying) this.flowClock = (this.flowClock || 0) + dt * (this.animSpeed || 1);
+      if (this.flowAction) this.flowAction.update(dt);
+      /* 【第 141 轮】视觉识别面板状态机：读流程 state 决定「哪一路摄像头在扫描 / 是否要出判定」 */
+      if (this.visionPanel) this.visionPanel.update(dt);
+      /* 【第 139 轮】把总进度喂给 HMI 屏幕。按 ~10 Hz 节流：
+       * 屏幕是 1024×600 的 canvas 贴图，每帧重绘+上传没必要，肉眼也看不出差别。 */
+      if (this._hmiBuilt && this.flowAction && this.flowAction.active) {
+        const tNow = performance.now();
+        if (!this._hmiT || tNow - this._hmiT > 90) {
+          this._hmiT = tNow;
+          const st = this.flowAction.state();
+          this._hmiBuilt.setProgress(st.elapsed / (st.duration || 600),
+            { elapsed: st.elapsed, dur: st.duration });
+        }
+      }
+      this.#updateBelt(dt);
+      this.controls.update();
+      /* 第 128/131/133 轮：待机朝向**定死**在世界坐标里 —— 拖视角只动相机，机械臂不再跟着转。
+       * 朝向只在 resetView（标准机位）末尾算一次（snapIdle()），值恒定，
+       * 外观是「大臂竖直 + 小臂沿 +x 伸向滑桥一侧 + 与大臂 90°」。 */
+      this.renderer.render(this.scene, this.camera);
+      /* 【第 141 轮】画中画：主视图画完后，用 scissor 把面板取景窗那一小块换成摄像头视角 */
+      if (this.visionPanel) this.visionPanel.render(this.renderer);
+      this.#updateLabels();
+      if (this.ring) this.ring.material.opacity = 0.16 + Math.sin(performance.now() * 0.0018) * 0.07;
+      if (this.controls && this.controls.addEventListener) {
+        if (!this._camWatch) {
+          this._camWatch = true;
+          const save = () => { clearTimeout(this._camTimer); this._camTimer = setTimeout(() => this.#saveCamera(), 400); };
+          this.controls.addEventListener('end', save);
+          /* 第 129 轮：用户一动视角，「自动取景」就交权 —— 之后窗口再变也**不许**替他重摆镜头，
+           * 免得他刚拖好的角度被 resize 抢走。 */
+          this.controls.addEventListener('start', () => { this._autoFrame = false; });
+        }
+      }
+      frames++;
+      const now = performance.now();
+      if (now - last >= 1000) {
+        this.onFps && this.onFps(frames);
+        frames = 0; last = now;
+      }
+    };
+    loop();
+  }
+
+  /* ---------- 加载模型 ---------- */
+  load(url, { onProgress, onStage } = {}) {
+    const draco = new DRACOLoader();
+    // 关键修复：解码器指向本地目录，不依赖 gstatic CDN
+    draco.setDecoderPath('./lib/draco/');
+    draco.setDecoderConfig({ type: 'wasm' });
+
+    const loader = new GLTFLoader();
+    loader.setDRACOLoader(draco);
+
+    return new Promise((resolve, reject) => {
+      onStage && onStage('正在请求模型文件…');
+      // 手臂外形（第 99 轮换成用户给的 STL，预烘成 GLB）。与主模型并行加载，
+      // 失败就回退到程序化外形，不至于整个场景打不开。
+      const armReq = this.armUrl
+        ? new GLTFLoader().loadAsync(this.armUrl).then(g => g.scene).catch(err => {
+            console.warn('[Twin] 手臂模型加载失败，回退程序化外形：', err);
+            return null;
+          })
+        : Promise.resolve(null);
+      // 吸盘 / 夹爪外形：第 106 轮随「整体下架」一起停用（cupUrl / gripUrl 已置空，
+      // 这两路直接 resolve(null)），保留代码只为将来要恢复时不必重写加载链。
+      const cupReq = this.cupUrl
+        ? new GLTFLoader().loadAsync(this.cupUrl).then(g => g.scene).catch(err => {
+            console.warn('[Twin] 吸盘模型加载失败，回退程序化替身：', err);
+            return null;
+          })
+        : Promise.resolve(null);
+      const gripReq = this.gripUrl
+        ? new GLTFLoader().loadAsync(this.gripUrl).then(g => g.scene).catch(err => {
+            console.warn('[Twin] 夹爪模型加载失败，回退程序化替身：', err);
+            return null;
+          })
+        : Promise.resolve(null);
+      // 末端放置台（第 105 轮：用户重新导出的整台 STL，tools/plate_from_stl.js 预烘）。
+      // 失败就保留 GLB 自带的旧台体，不至于整张台消失。
+      const placeReq = this.placeTableUrl
+        ? new GLTFLoader().loadAsync(this.placeTableUrl).then(g => g.scene).catch(err => {
+            console.warn('[Twin] 末端放置台模型加载失败，保留原模型台体：', err);
+            return null;
+          })
+        : Promise.resolve(null);
+      // 第 111 轮：静置在末端放置台最右侧空位里的夹爪（tools/grip_seat_from_stl.js 预烘）。
+      // 加载失败不致命 —— 空位保持为空，其它一切照旧。
+      const gripSeatReq = this.gripSeatUrl
+        ? new GLTFLoader().loadAsync(this.gripSeatUrl).then(g => g.scene).catch(err => {
+            console.warn('[Twin] 夹爪静置模型加载失败，空位留空：', err);
+            return null;
+          })
+        : Promise.resolve(null);
+      // 第 112 轮：静置在末端放置台中间空位里的吸盘（tools/cup_seat_from_stl.js 预烘）。
+      // 加载失败不致命 —— 中间空位保持为空，其它一切照旧。
+      const cupSeatReq = this.cupSeatUrl
+        ? new GLTFLoader().loadAsync(this.cupSeatUrl).then(g => g.scene).catch(err => {
+            console.warn('[Twin] 吸盘静置模型加载失败，中间空位留空：', err);
+            return null;
+          })
+        : Promise.resolve(null);
+      loader.load(
+        url,
+        gltf => {
+          Promise.all([armReq, cupReq, gripReq, placeReq, gripSeatReq, cupSeatReq]).then(([armScene, cupScene, gripScene, placeScene, gripSeatScene, cupSeatScene]) => {
+            onStage && onStage('正在构建场景…');
+            try {
+              this.armScene = armScene;
+              this.cupScene = cupScene;
+              this.gripScene = gripScene;
+              this.placeTableScene = placeScene;
+              this.gripSeatScene = gripSeatScene;
+              this.cupSeatScene = cupSeatScene;
+              this.#mount(gltf.scene, gltf.animations);
+              draco.dispose();
+              resolve(this.stats);
+            } catch (err) {
+              reject(err);
+            }
+          });
+        },
+        evt => {
+          if (onProgress && evt.total) {
+            onProgress(Math.min(evt.loaded / evt.total, 1));
+          } else if (onProgress && evt.loaded) {
+            onProgress(-1, evt.loaded);
+          }
+        },
+        err => reject(err instanceof Error ? err : new Error(String(err && err.message || err)))
+      );
+    });
+  }
+
+  #mount(root, animations) {
+    this.root = root;
+
+    // —— 归一化：居中 + 缩放到统一大小，避免模型尺寸过大/偏移导致“看不见”
+    const box = new THREE.Box3().setFromObject(root);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z) || 1;
+    const scale = 5.6 / maxDim;
+    this.normalizeScale = scale;          // 归一化系数，用于还原真实尺寸
+    root.scale.setScalar(scale);
+    root.position.set(-center.x * scale, -center.y * scale + (size.y * scale) / 2 - 0.02, -center.z * scale);
+
+    const finalBox = new THREE.Box3().setFromObject(root);
+    this.modelHeight = finalBox.getSize(new THREE.Vector3()).y;
+    this.modelBox = finalBox;
+    this.modelRealSize = finalBox.getSize(new THREE.Vector3()).multiplyScalar(1 / scale);
+
+    this.meshes = [];
+    let tris = 0;
+    const materials = new Set();
+    root.traverse(o => {
+      if (!o.isMesh) return;
+      o.castShadow = true;
+      o.receiveShadow = true;
+      o.frustumCulled = true;
+      // 记录原始材质与自发光，用于高亮后无损还原
+      o.userData.matOriginal = o.material;
+      o.userData.emissiveOriginal = o.material.emissive ? o.material.emissive.clone() : null;
+      const g = o.geometry;
+      tris += g.index ? g.index.count / 3 : g.attributes.position.count / 3;
+      materials.add(o.material.uuid);
+      this.meshes.push(o);
+    });
+
+    this.scene.add(root);
+    root.updateMatrixWorld(true);
+
+    // 摘掉用户点名要删的部件（绿色料块），必须在合批之前做
+    this.#dropParts();
+    // 三色灯高度（第 103 轮：恢复标准 400 mm 立柱，抬回 578 mm 总高）——同样必须在合批之前
+    this.#tuneLamp();
+
+    // —— 动画必须先注册，再合并批次
+    // 【坑】原先先 buildBatches 后赋值 this.animations，导致批次里 driven 集合为空，
+    // 整个场景（含机械臂）被当成静态件烘死在加载姿态上：HUD 的关节角在动、模型不动。
+    // 批次是按"被驱动节点"分组的，所以一定要先把动画挂上。
+    this.animations = animations || [];
+    // 【连带】GLB 里有一条轨道驱动被删掉的件（工件_绿块.position），
+    // 节点没了 THREE.PropertyBinding 会每帧报 "No target node found"，顺手把轨道摘掉。
+    this.#stripDroppedTracks();
+    this.animPlaying = false;
+    this.animSpeed = 1;
+    if (this.animations.length) {
+      this.mixer = new THREE.AnimationMixer(root);
+      this.mixer.timeScale = 1;
+      this.animActions = this.animations.map(clip => {
+        const act = this.mixer.clipAction(clip);
+        act.setLoop(THREE.LoopRepeat, Infinity);
+        act.play();
+        act.paused = true;
+        return act;
+      });
+      this.animDuration = Math.max(...this.animations.map(c => c.duration));
+    }
+
+    // —— 关键性能优化：静态件按材质合并成渲染批次
+    // 408 个独立 mesh → 约 40 个 draw call；原始 mesh 保留（仅 visible=false）用于射线拾取
+    this.#regroupColumn();     // 先修 rig：回转座改挂 RIG_J1，否则大臂一俯仰它就跟着倾倒
+    this.#markBelt();          // 先挑出带面上的料块，它们要单独动，不能进合批
+    this.#markStageChips();    // 芯片台上三只芯片（工装75/76/77）：流程二要单独吸走，同样不进合批
+    this.#markHeatsink();      // 推料槽里的散热器（工装10）：流程四由气缸水平推出搬走
+    // 【第 105 轮】末端放置台整台换成用户重新导出的 STL —— 必须在合批之前做：
+    // 旧台体是 49 个件（工装01 主体 27.9 万面 + 侧架 08 + 两条腿 61/64 + 45 颗螺钉/凸台），
+    // 只有先撤掉它们，旧几何才不会被烘进 BATCH_新_深灰件。
+    this.#replacePlaceTable();
+    // 【第 111 轮】夹爪装进最右侧空位 —— 必须在新台体摆好之后、合批之前（虽然打了 noBatch
+    // 不会被烘，但放在这里能保证它的包围盒是以新台为参照算出来的）。
+    this.#addGripSeated();
+    // 【第 112 轮】吸盘装进中间空位 —— 与夹爪同一个时机（新台体摆好之后、合批之前）。
+    this.#addCupSeated();
+    // 【第 113 轮】喷胶阀按实拍 1:1 重建，从上方放进最左位的坑里：
+    // 足板（60×92×20）沿 45° 斜壁落进坑口、坐在坑内两条「台面高度」的定位台上，
+    // 顶面高出台面 20 mm；阀体朝上立起，出胶嘴从足板中央垂直下穿到坑位中央通缝。
+    // 坑底世界高度 = 台面 2.1202 − 12 mm；席位中心实测（局部 70.5, 536）→ 世界（−0.77309, 0.86820）。
+    this.sprayValve = this.SPRAY_VALVE
+      ? buildSprayValve(this, { x: -0.77309, y: 2.09157, z: 0.86820, ry: 0 })
+      : null;
+    if (this.sprayValve) {                      // 与夹爪 / 吸盘同格式的装配日志
+      const g = this.sprayValve.group, bb = new THREE.Box3().setFromObject(g);
+      let tri = 0;
+      g.children.forEach(o => { if (o.geometry && o.geometry.index) tri += o.geometry.index.count / 3; });
+      const f = n => n.toFixed(4);
+      console.info('[Twin] 喷胶阀已装进末端放置台最左侧空位：' + g.children.length + ' 件 / ' + tri + ' 面，包围盒 '
+        + [f(bb.min.x), f(bb.min.y), f(bb.min.z)].join(',') + ' ~ ' + [f(bb.max.x), f(bb.max.y), f(bb.max.z)].join(',')
+        + '（最高点 ' + f(bb.max.y) + '，台面 2.1202，高出 ' + ((bb.max.y - 2.1202) / 0.002386016545956327).toFixed(1) + ' mm，含供胶管弧顶）');
+    }
+    // 【顺序】必须先重建手臂、把原始手臂网格从 this.meshes 里摘掉，再合批 ——
+    // 反过来的话原手臂已经被烘进 BATCH，隐藏原始 mesh 也去不掉，会在新外形里露出残块。
+    this.#buildArm();          // 按 ABB IRB 1200 真实外形重建手臂（原网格隐藏，骨架不动）
+    this.#buildBatches();
+    // 【第 142 轮】摄像头 1 的安装座整体上移 280 mm —— 必须在合批之后（要改的是 BATCH_新_结构铝
+    // 里那一坨已烘平的顶点），详见方法上方的实测说明。
+    this.#liftCamBracket();
+    // 【第 68 轮】盒子台第二/第三格里 GLB 自带的深灰定位凸台（高 114.5 mm）会让人看成
+    // 「格子里还有一只盒子」。这里把凸台从合批网格里挖掉、补浅灰底板，让三格统一成
+    // 与第一格同高的浅坑 —— 之后每格只摆一只盒子，视觉上一格一盒、高度齐平。
+    this.#openCellSocket();
+    // 【第 71 轮】末端放置台腹下那组吸盘要从合批里挖掉 —— 第 106 轮起这件整体下架，
+    // 挖掉之后**不再补任何东西**（旧版这里会 #addCupMountPlate 补一块固定盘，已删除）。
+    this.#carveVacuumCup();
+    this.#carveGripperTool();   // 夹爪同理：旧件挖掉，第 106 轮起不再补新件
+    this.#retireArmGripper();   // 第 106 轮：原配气爪九件退出拾取清单（对象留存供流程算爪口）
+    this.#placeCassetteBox();   // 盒子台第一/第二格各摆一只常驻盒子（必须在 #buildBelt 之前克隆带面料块）
+    // 第 53 轮：删掉带面上的深灰小料块（工装149 / 140）。必须在 #placeCassetteBox 克隆完
+    // 几何之后、#buildBelt 复制之前执行，否则要么盒子台那只盒子丢了，要么带面上还留 4 个克隆件。
+    this.#dropBeltChips();
+    this.#buildBelt();         // 料块已删 → src 为空，直接返回，带面保持空载
+
+    // 批处理之后建标注：此时原始 mesh 仍在场景图里（只是 visible=false），
+    // matrixWorld 照常随关节动画更新，可以安全拿来做锚点。
+    // 【顺序】必须在 buildDispenseValve / buildUnloadArm 之前 —— addPartLabel 是往
+    // this.labels 里 push，而 #buildLabels 会把它清空重建；补建零件的标签在各自
+    // build 完之后用 addPartLabel 追加（见下）。
+    this.#buildLabels();
+
+    // 回吸式点胶阀：装配在「末端放置台」最左侧法兰座里（流程三由法兰盘取走、涂胶、再插回）。
+    // 座实测（probe_pad.js）：座面 y=2.199、中心孔 Φ40、孔底 y=2.120（深 33 mm）、
+    // 孔外 4×M4 分布在 45°/135°/225°/315°、半径 15 mm —— 阀用法兰压在座面上，
+    // 座圈 + 出胶组件沉进中心孔，针尖悬在孔底上方约 6 mm。
+    // 【第 109 轮】它算「装在末端放置台上的部件」，随台体一起下架：KEEP_VALVE=false 时不建。
+    // 不建之后 this.dispenseValve=null，FlowAction.#bindValve 会 early-return（this.valve=null），
+    // setValveMounted 直接 return，valveTip() 仍按 J6 矩阵算 —— 流程不会抛异常，只是画面上无阀。
+    this.dispenseValve = this.KEEP_VALVE
+      ? buildDispenseValve(this, { x: -0.684, rimY: 2.199, z: 0.867 })
+      : null;
+
+    // 下料机械手（第 84 轮：换成「芯片/下料机械手.STL」重建件）
+    // ---------------------------------------------------------------------------
+    // 第 64 轮那台是 js/unloadarm.js 按实拍程序化建的；第 84 轮用户把它重建成了 STL，
+    // 要求「删掉旧的、在原位置导入 STL、装配好、挂回标签」。
+    // STL 已由 tools/stl2glb.py 按连通域拆成 15 件（立柱 / 横梁 / 滑台 / 气爪 / 两片白爪…），
+    // 每件独立成网格、独立材质，部件树和点选都照旧。坐标推导见 js/unloadarm_stl.js 文件头。
+    // 资产在 app.js 里预载（STL 卸不掉同步构造函数），失败时回退到旧的程序化模型。
+    const stlAsset = this.opts && this.opts.unloadArmAsset;
+    this.unloadArm = stlAsset
+      ? buildUnloadArmSTL(this, stlAsset)
+      : buildUnloadArm(this);
+
+    // 红外线传感器 ×3（第 94 轮）：三根气缸（工装 32 / 31 / 33）右边各一只 M18 圆柱形
+    // 光电开关。轴向沿 z（与气缸平行）、中心高 y 2.045、夹块骑在横梁（工装 63）顶面上。
+    // 三根气缸的右缘（probe_cyl63.js 实测）：−0.8624 / −0.6013 / −0.3686，传感器轴 = 右缘 +24 mm
+    // （螺母对边 24 → 外接圆 13.86，左缘离气缸 10.1 mm；夹块左缘 11 mm —— 实体照片里
+    //  传感器与气缸之间本来就隔着一块支架，贴太近会糊成一根）。
+    this.irSensors = buildIRSensors(this, [
+      { cyl: '气缸 1', x: -0.3446 },     // 工装 33（最右）
+      { cyl: '气缸 2', x: -0.5773 },     // 工装 31（中间）
+      { cyl: '气缸 3', x: -0.8384 },     // 工装 32（最左）
+    ]);
+
+    // 蓝色安装支架 ×6（第 95 轮）：3 根气缸 + 3 只传感器各一只折弯托板。
+    // 底板坐进横梁（工装 63）的燕尾 T 型槽（槽底 2.0174、槽口 1.9128~1.9292），
+    // 立板从槽里立起来、开 U 形槽把件托住；U 槽底与件的下缘相切。
+    // 杆径 / 轴线（probe_rods.js 实测）：Ø21.4，下缘 2.0320 / 2.0310 / 2.0320；
+    // 传感器筒身 Ø18.9，下缘 2.0360 —— 槽底再低 1 mm，保证螺纹牙不啃槽底。
+    this.blueBrackets = buildBlueBrackets(this, [
+      // 三根气缸（圆杆），立板宽 44、槽 22.2（杆 21.4 + 两侧各 0.4）
+      { part: '气缸 3', x: -0.8845, slotW: 22.2, slotBottom: 0.0, webW: 44 },
+      { part: '气缸 2', x: -0.6245, slotW: 22.2, slotBottom: -1.0, webW: 44 },
+      { part: '气缸 1', x: -0.3910, slotW: 22.2, slotBottom: 0.0, webW: 44 },
+      // 三只红外线传感器，立板宽 40、槽 20.2（筒身 18.9 + 两侧各 0.65）
+      { part: '红外线传感器 3', x: -0.8384, slotW: 20.2, slotBottom: 3.0, webW: 40 },
+      { part: '红外线传感器 2', x: -0.5773, slotW: 20.2, slotBottom: 3.0, webW: 40 },
+      { part: '红外线传感器 1', x: -0.3446, slotW: 20.2, slotBottom: 3.0, webW: 40 },
+    ]);
+
+    // 「红外线传感器」标签挂在中间那只的筒身上（三只一模一样，标一条免得那片区域挤满）。
+    // 锚点取筒身顶面中点：筒身是这组里最长、辨识度最高的一件，圆点落上去不会指到气缸。
+    this.addPartLabel({
+      text: '红外线传感器', tag: 'IR-SENS',
+      mesh: this.irSensors[1].meshes.body, at: [0.5, 1, 0.72], overOwn: true,
+    });
+    // 「蓝色安装支架」标签挂在中间那只（气缸 2 那只）的立板上：它正对着气缸 2 与
+    // 传感器 2 中间的空处，引导线最短，也不跟 IR-SENS 抢同一点。
+    this.addPartLabel({
+      text: '蓝色安装支架', tag: 'BRK-BLUE',
+      mesh: this.blueBrackets[1].meshes.blue, at: [0.5, 1, 0.5], overOwn: true,
+    });
+
+    // 实验室场景外壳（第 144 轮）：7.8 × 10.5 × 4.56 m 的洁净间工位。
+    // 后墙 / 左墙实体、右墙玻璃隔断、明架吊顶；机身四周留 2.3~2.5 m 通道，
+    // 全部道具贴墙摆放，不与机械臂、光幕、任何流程动作相交。详见 js/labscene.js 文件头。
+    this.lab = buildLabScene(this);
+
+    // 研究站站房外壳（第 145 轮）：把上面这间实验室整个包进一栋 14.4 × 16.0 × 9.4 m
+    // 的科研站里，环廊 3 m、背后接动力附楼。四个立面各自成组，相机走到哪一侧的外侧
+    // 就剖掉哪一侧 —— 从外面看到的是「剖面里亮着的实验室」，从远处看是完整的一栋房子。
+    // 全部 castShadow=false，不改实验室受光；详见 js/building.js 文件头。
+    this.building = buildBuilding(this);
+
+    // 安全光幕 ×4（第 143 轮）：装在 `台面03` 的四角长立柱上。
+    // 四根柱顶面实测 138×66、顶面 y 3.320，中心见下（probe143g 射线扫顶面）。
+    // 件体贴**朝台面中心的那一面**，感光窗朝内对射；整件最低点 y 2.993，
+    // 件体顶比柱顶低 120 mm —— 与实体照「柱顶到件体顶端约 1.5 倍柱宽」一致。
+    /* 立柱实测坐标（tools/qa/probe143l.js / probe143m.js 四向射线精测）：
+       faceX = 朝台面中心那一面的世界 x；z = 顶面中心 z；顶面 y = 3.3204 */
+    this.lightCurtains = buildLightCurtains(this, [
+      { tag: '立柱 A（右前）', faceX: 1.2371, z: 1.3326, face: '-x' },
+      { tag: '立柱 B（右后）', faceX: 1.2371, z: -2.5567, face: '-x' },
+      { tag: '立柱 C（左前）', faceX: -1.3908, z: 1.3326, face: '+x' },
+      { tag: '立柱 D（左后）', faceX: -1.3908, z: -2.5567, face: '+x' },
+    ]);
+
+    this.addPartLabel({
+      text: '安全光幕', tag: 'LC-1',
+      mesh: this.lightCurtains[0].meshes.find(m => /黄色壳体/.test(m.name)) || this.lightCurtains[0].meshes[0],
+      at: [0.5, 0.62, 1], overOwn: true,
+    });
+
+    // 「下料机械手」标签挂在立柱上（原来是挂 GLB 的 工作台_工装34，该件已删）。
+    // 锚点取柱身中段：避开柱顶（紧式夹爪标签在那一带），引导线也最短。
+    // 第 84 轮：STL 版立柱是 26~246 本地（旧的是 89~309），比例要跟着换，
+    // 否则标签会掉到柱脚、压住台面 —— 0.70 正好落回原来的世界高度 y≈2130。
+    const stlAnchorY = (this.unloadArm.source === 'stl') ? 0.70 : 0.42;
+    this.addPartLabel({
+      text: '下料机械手', tag: 'UNLOAD',
+      mesh: this.unloadArm.meshes.col, at: [0.5, stlAnchorY, 0.5], overOwn: true,
+    });
+
+    // 「下料夹爪」标签（第 52 轮起叫「夹爪」，第 56 轮改名）：用户指出「夹爪」这个名字
+    // 属于末端放置台（工装01）台板下那对带沉孔 + 圆润齿纹软爪的夹指（第 58 轮修正，
+    // 见 ARM_LABELS 里的 GRIP 条），下料机械手末端这组白色两指平行夹爪改用「下料夹爪」，
+    // 避免两条同名标签混淆。
+    // 它是程序化补建的件（不在 GLB 里、也没有 GLB 节点名），所以走 addPartLabel 直接给 mesh。
+    // 第 81 轮：夹爪改成「整组平躺」后，两片白爪从 y 2154.7 一直垂到 2043.3（实测 bbox
+    // 179.2 × 111.4 × 119.3，中心 y 2099）。锚点若还取 [0.5,0.5,0.5] 就正好压在爪板正面，
+    // 把齿纹糊住 —— 上移到 [0.5,1,0.5]（= 爪板上沿，即气爪导轨座底面），标签正好悬在
+    // 两爪正上方、不遮件，引导线也最短。
+    // 第 89 轮：整机掉头后，两片白爪正好悬在「传送带二」（台面09）带面上方，
+    // 锚点与标签框在屏幕上全落在传送带二那条大轮廓里 —— 「不许压住别的部件轮廓」
+    // 「引导线不许穿部件」两条把所有候选位否光，标签被甩到机台左下角、引导线 479 px。
+    // 夹爪只在紧贴锚点处才指得清，与「碰撞块」「盖子台」同样整体豁免。
+    this.addPartLabel({ text: '下料夹爪', tag: 'GRIP-UNLOAD', mesh: this.unloadArm.meshes.pla, at: [0.5, 1, 0.5], overOwn: true, ignoreParts: true });
+
+    // 统一流程动作（吸取夹爪 → 夹盒 → 传送带识别 → 固定台 → 放回夹爪）
+    this.flowAction = new FlowAction(this);
+    this.#bindFlowAction();
+    this.#buildHmiPanel();   // HMI 斜面 3D 控制面板（第 60 轮）
+
+    this.ready = true;
+
+    this.stats = {
+      parts: this.meshes.length,
+      materials: materials.size,
+      triangles: Math.round(tris),
+      size: this.modelRealSize ? [this.modelRealSize.x, this.modelRealSize.y, this.modelRealSize.z] : null
+    };
+    this.resetView();
+    /* 【第 131 轮】不再恢复「上次拖过的机位」。
+     * 【第 132 轮】待机姿态改成用户指定的「大臂竖直 + 小臂水平（与大臂 90° 直角）+ 腕部随转」：
+     *   三个关节是常量（J2 = 0 / J3 = +5.38° / J5 = −5.38°，第 135 轮把 J5 改成让法兰与腕部
+     *   严格 180° 一条直线），j1 也是常量（+90°，与滑桥板面平行），整个姿态是世界坐标里的定值。
+     * 之前这里会先把旧机位恢复回来、再按那个机位解一次 j1 —— 于是同一个页面在两次打开时
+     * 姿态并不一样，再叠加「载入后又被拖过视角」，就成了用户反复看到的「又歪了」。
+     * 现在：打开永远是标准机位（工作台居中、全身可见、臂顶不切框，第 129/132 轮的取景）
+     * + 固定的臂，二者都是常量，第一眼一定对得上；拖视角只动相机，臂一动不动。
+     * 想看别处就拖，想回标准机位点「重置视角」（只动相机，不碰臂）。 */
+  }
+
+  /* ---------- 待机朝向定死（128 轮起，134 轮定稿） ----------
+   * 用户反馈：拖动视角时机械臂跟着转，像活的一样；后来又补一句「不能因为视角拖动把点位又变了」。
+   * 134 轮起判据挂在**世界坐标的定件**上：小臂方位与「滑桥1/2」（工作台_工装53/54）的板面
+   * （世界 x-y 平面）平行 ⇒ j1 恒为 +90°。相机、窗口比例、拖动都不参与计算。
+   * 窗口改尺寸、拖视角、点重置 —— 都不会让 j1 变一个数。
+   * 首帧 / resetView 各摆一次姿态（幂等），只是为了覆盖 GLB 烘焙的旧斜姿。 */
+  snapIdle() {
+    const fa = this.flowAction;
+    if (!fa || !fa.rigs) return false;
+    return fa.snapIdleTo();
+  }
+
+  /* ---------- 视角记忆（第 126 轮） ----------
+   * 用户调好一个观察角度后，刷新页面会被 resetView() 打回默认 3/4 机位，
+   * 于是「待机正对镜头」又对不上了。这里把相机位姿存进 localStorage，
+   * 下次进来原样恢复；点「重置视角」仍然回默认机位（并覆盖存档）。 */
+  #saveCamera() {
+    try {
+      const p = this.camera.position, t = this.controls.target;
+      localStorage.setItem('twin.camera.v2', JSON.stringify({
+        p: [+p.x.toFixed(4), +p.y.toFixed(4), +p.z.toFixed(4)],
+        t: [+t.x.toFixed(4), +t.y.toFixed(4), +t.z.toFixed(4)],
+      }));
+    } catch (_) { }
+  }
+
+  #restoreCamera() {   // 第 131 轮起 init 不再调用它（见 init 末尾注释），保留备用
+    try {
+      const raw = localStorage.getItem('twin.camera.v2');
+      if (!raw) return false;
+      const o = JSON.parse(raw);
+      if (!o || !Array.isArray(o.p) || !Array.isArray(o.t)) return false;
+      this.camera.position.set(o.p[0], o.p[1], o.p[2]);
+      this.controls.target.set(o.t[0], o.t[1], o.t[2]);
+      this.controls.update();
+      this.savedCam = true;
+      this._autoFrame = false;        // 有存档机位 → 窗口缩放不再自动重新取景，尊重用户调好的角度
+      return true;
+    } catch (_) { return false; }
+  }
+
+  /* ---------- 摘掉指定部件（第 47 轮：绿色料块） ---------- */
+  #dropParts() {
+    this.droppedParts = [];
+    for (const n of DROP_PARTS) {
+      const o = this.root.getObjectByName(n) || this.scene.getObjectByName(n);
+      if (!o) { console.warn('[Twin] 待删部件不存在：', n); continue; }
+      if (o.parent) o.parent.remove(o);
+      // 从部件清单里剔除 → 部件树 / 拾取 / 悬浮提示都不会再列出它
+      this.meshes = this.meshes.filter(m => m !== o && !this.#isDescendantOf(m, o));
+      this.droppedParts.push(n);
+    }
+    if (this.droppedParts.length) {
+      console.info('[Twin] 已移除部件：' + this.droppedParts.join('、'));
+    }
+  }
+
+  #isDescendantOf(node, ancestor) {
+    for (let p = node.parent; p; p = p.parent) if (p === ancestor) return true;
+    return false;
+  }
+
+  /* 把指向已删部件的动画轨道一起摘掉（否则 mixer 每帧报警） */
+  #stripDroppedTracks() {
+    const gone = this.droppedParts || [];
+    if (!gone.length || !this.animations.length) return;
+    let n = 0;
+    for (const clip of this.animations) {
+      const keep = clip.tracks.filter(t => !gone.some(g => String(t.name).startsWith(g + '.')));
+      if (keep.length !== clip.tracks.length) {
+        n += clip.tracks.length - keep.length;
+        clip.tracks = keep;          // 不改 duration：其余轨道的时长不变
+      }
+    }
+    if (n) console.info('[Twin] 同步移除动画轨道 ' + n + ' 条（' + gone.join('、') + '）');
+  }
+
+  /* ---------- 摘掉传送带上的料块（第 53 轮） ----------
+   * 用户截图点名：带面上那个深灰色小方块像「多出来的物块」，要求删掉。
+   * 它就是带面循环输送的料块 —— 工装149（46×49×46 盒体）+ 工装140（46×8×46 盒盖），
+   * #buildBelt() 会把它复制成 BELT.count=4 组 BELT_CHIP_0..3 沿带面循环（见 BELT）。
+   *
+   * 处理顺序（三处都踩过坑）：
+   *   ① 必须在 #placeCassetteBox() 之后 —— 盒子台空格里那只盒子是克隆这两个节点的
+   *      几何矩阵与材质色（#placeCassetteBox 里 new Mesh(src.geometry, mat)），先删就拿不到；
+   *   ② 必须在 #buildBelt() 之前 —— 否则原件已被 attach 进 BELT_CHIP_0 组，剩下的克隆件
+   *      仍会留在带面上循环；
+   *   ③ 合批时这两个件本来就被 userData.beltChip 标记跳过（见 #buildBatches），
+   *      所以移除后 BATCH_* 里不会留残影，也不用重建批次。
+   *
+   * 材质先各存一份（this.chipMats）：流程里的「取盒」盒子（flowaction.#buildBox）沿用
+   * 同款深灰材质，删件之后仍能取到，盒子外观不变。
+   * 没有动画轨道指向这两个节点（已核对 GLB 的 11 条 clip），所以不用摘轨道。
+   */
+  #dropBeltChips() {
+    const mats = {};
+    const gone = [];
+    // 先取材质（盒盖可能是盒体的子节点，删父级后子节点也查不到了）
+    for (const n of BELT.chips) {
+      const o = this.root.getObjectByName(n) || this.scene.getObjectByName(n);
+      if (o) mats[n] = o.material;
+    }
+    for (const n of BELT.chips) {
+      const o = this.root.getObjectByName(n) || this.scene.getObjectByName(n);
+      if (!o) { console.warn('[Twin] 传送带料块不存在：', n); continue; }
+      if (o.parent) o.parent.remove(o);
+      // 从部件清单里剔除 → 部件树 / 拾取 / 悬浮提示不再列出它
+      this.meshes = this.meshes.filter(m => m !== o && !this.#isDescendantOf(m, o));
+      gone.push(n);
+    }
+    this.chipMats = { body: mats[BELT.chips[0]] || null, lid: mats[BELT.chips[1]] || null };
+    if (this.belt) {
+      this.belt.src = [];          // #buildBelt 的守卫：src 为空直接返回
+      this.belt.groups = [];
+      this.belt.chipsRemoved = true;
+    }
+    if (gone.length) console.info('[Twin] 已移除传送带料块：' + gone.join('、'));
+  }
+
+  /* ---------- 三色灯高度（第 103 轮：增高，恢复标准 400 mm 立柱） ----------
+   * 现场实测（第 50 轮 probe_lamp2.js / 本轮 _lamp103_probe.js）：
+   *   三色灯总成 法兰底 y 1.6502（坐在台面 01 顶面）→ 顶盖顶 3.0293，总高 578 mm
+   *     其中 法兰 Φ110×30 / 底座 Φ82×24 / 立柱 Φ20×420 / 灯头 Φ64×158（绿 48 + 黄 48 + 红 48 + 顶盖 10）
+   *   第 50 轮按用户要求把立柱压到 152 mm（总高 310 mm）与「芯片台」齐平；
+   *   本轮用户反馈「三色灯有点短了」要求增高 —— 恢复到 Φ60 三层塔灯的标准 400 mm 立柱。
+   *
+   * 为什么是 578 mm 而不是随便加长：Φ60 三层塔灯（PATLITE LR6 / 国产同类件）的
+   * 标配铝型材立柱就是 400 mm，本模型原始几何正是这一规格；抬高后总高 578 mm，
+   * 仍低于台面上最高的机械臂（静止时腕部顶 3.98），不会重新变成"顶到画面上沿"。
+   *
+   * 做法（与第 50 轮完全对称，只动灯头四件 + 立柱长度，法兰/底座/电缆不动）：
+   *   ① 灯头四件（绿/黄/红/顶盖）整体平移 d（d 可正可负）；
+   *   ② 立柱底面固定在法兰里不动，沿 y 伸缩，顶面始终顶着灯头底面。
+   * 注意：必须在 #buildBatches() 之前执行 —— 合批会把 matrixWorld 烘进 BATCH_*，
+   *      之后再改 position/scale 就不会生效了。
+   *
+   * 碰撞复核（本轮 _lamp103_sweep.js / _lamp103_bands.js / _lamp103_flow.js）：
+   *   灯轴 (−0.6019, −2.0842) 距 J1 回转轴 727 mm、方位角 −174.1°；
+   *   八条流程全部 64 个关键帧里，手臂表面距灯轴最近 164 mm（发生在 y 2.967 的腕部），
+   *   灯头半径只有 32 mm → 余量 ≥130 mm；灯顶 3.0293 也低于腕部最高点，不会被"跨过去"。
+   */
+  #tuneLamp() {
+    // 目标总高（法兰底面 → 顶盖顶面，mm）。改这一个数即可整体升降。
+    // 578 = 30 法兰 + 24 底座 + 420 立柱 + 158 灯头（有 54 mm 叠进法兰/底座，故不是简单相加）
+    // 允许用 window.__LAMP_H_MM 覆盖（tools/qa 出对比图用，也方便现场临时改高矮）
+    const H_MM = (typeof window !== 'undefined' && +window.__LAMP_H_MM) || 578;
+
+    const root = this.root;
+    const cap = root.getObjectByName('补_三色灯_顶盖');
+    const stem = root.getObjectByName('补_三色灯_立柱');
+    const flange = root.getObjectByName('补_三色灯_法兰');
+    if (!cap || !stem || !flange) { console.warn('[Twin] 三色灯调高：节点缺失'); return; }
+
+    root.updateMatrixWorld(true);
+    const box = (o) => new THREE.Box3().setFromObject(o);
+    const kScale = new THREE.Vector3().setFromMatrixScale(cap.matrixWorld).y;   // root 归一化缩放 ≈ 2.386
+    const MM = 0.00238555;
+
+    const baseY = box(flange).min.y;                 // 法兰底面（不动）
+    const topNow = box(cap).max.y;
+    const topWant = baseY + H_MM * MM;
+    const dWorld = topWant - topNow;                 // 需要抬升的世界高度（正=升，负=降）
+
+    if (!stem.geometry.boundingBox) stem.geometry.computeBoundingBox();
+    const gb = stem.geometry.boundingBox;
+    const k0 = stem.scale.y;                         // 当前压缩比（加载时为 1）
+    const hGeo = gb.max.y - gb.min.y;                // 几何本身高度（未缩放）
+
+    // 已经等于目标高度（差 <0.5 mm）—— 不改几何，但把实测值记下来供 QA 读
+    if (Math.abs(dWorld) < 0.0012) {
+      this.lampDrop = {
+        worldBefore: +topNow.toFixed(4), worldAfter: +topNow.toFixed(4),
+        baseY: +baseY.toFixed(4), targetMM: H_MM, deltaMM: 0,
+        stemMM: Math.round((hGeo * k0 * kScale) / MM),
+        stemAfterMM: Math.round((hGeo * k0 * kScale) / MM),
+        unchanged: true,
+      };
+      console.info('[Twin] 三色灯高度：已是目标 ' + H_MM + ' mm（顶面 ' + this.lampDrop.worldAfter +
+        '，立柱 ' + this.lampDrop.stemMM + ' mm），未改动');
+      return;
+    }
+
+    const dLocal = dWorld / kScale;                  // 换算到模型局部单位
+
+    // ① 灯头四件整体平移
+    for (const n of ['补_三色灯_绿', '补_三色灯_黄', '补_三色灯_红', '补_三色灯_顶盖']) {
+      const o = root.getObjectByName(n);
+      if (o) o.position.y += dLocal;
+    }
+
+    // ② 立柱：底面不动、沿 y 伸缩
+    const bottomLocal = stem.position.y + gb.min.y * k0;   // 局部坐标下的柱底（保持不变）
+    const k1 = Math.max(0.02, k0 + dLocal / hGeo);
+    stem.scale.y = k1;
+    stem.position.y = bottomLocal - gb.min.y * k1;   // 柱底仍在原处，顶部随伸缩移动
+
+    root.updateMatrixWorld(true);
+    this.lampDrop = {
+      worldBefore: +topNow.toFixed(4),
+      worldAfter: +box(cap).max.y.toFixed(4),
+      baseY: +baseY.toFixed(4),
+      targetMM: H_MM,
+      deltaMM: Math.round(dWorld / MM),
+      stemMM: Math.round((hGeo * k0 * kScale) / MM),
+      stemAfterMM: Math.round((hGeo * k1 * kScale) / MM),
+    };
+    console.info('[Twin] 三色灯已调高 ' + this.lampDrop.deltaMM + ' mm：顶面 ' +
+      this.lampDrop.worldBefore + ' → ' + this.lampDrop.worldAfter +
+      '（目标总高 ' + H_MM + ' mm，法兰底 ' + this.lampDrop.baseY + '），立柱 ' +
+      this.lampDrop.stemMM + ' → ' + this.lampDrop.stemAfterMM + ' mm');
+  }
+
+  /* ---------- 末端放置台整台换成用户给的 STL（第 105 轮 / 第 109 轮换「平面」版） ----------
+   * 第 109 轮：用户要求「末端放置台 + 装在它上面的所有部件」**全部删除**（注意是所有），
+   * 再按他新导出的 `末端放置台平面.STL` 在原位置重新装配（tools/plane_from_stl.js 预烘）。
+   * 与第 105 轮的区别只有两条：
+   *   ① 台面以上一律不留 —— 第 105 轮为了保住三块定位块加过 CEIL 2.1276 的上限，
+   *      本轮撤掉这个上限，台体盒内的件一件不留；
+   *   ② 台面上的配件（工装06 点胶阀座、工装89/90/91 三块定位块、整支回吸式点胶阀）
+   *      全部下架 —— 判据盒盖不到 工装06（y 2.187~2.199）与点胶阀，所以按名字补一刀，
+   *      点胶阀则在下面 buildDispenseValve 处直接不建（见 this.KEEP_VALVE）。
+   * 用户明确说了「暂时先不管对前面建立的所有流程的影响」：流程三（点胶）此后没有实物阀，
+   * 但 IK 目标点由 J6 算出（valveTip()），不会抛异常，只是画面上不再出现那支阀。
+   * 要恢复点胶阀，把 viewer.js 构造函数里的 `this.KEEP_VALVE` 改成 true 即可。
+   *
+   * 为什么必须在合批之前撤旧件
+   *   模型里这张台不是一个 mesh，而是 **49 个件**（全部材质 新_深灰件）：
+   *     工作台_工装01  278,832 面  台板主体 + −x 侧两条腿
+   *     工作台_工装08   16,382 面  台板腹下的小侧架
+   *     工作台_工装61/64 各 2,204 面  +x 侧两条腿
+   *     其余 45 件       共 16,105 面 台面上的螺钉 / 沉孔 / 定位凸台
+   *   它们被 #buildBatches 烘进 BATCH_新_深灰件 之后就无法单独撤掉了，
+   *   所以撤件必须发生在合批之前。
+   *
+   * 撤件判据：bbox 完全落在台体盒内 + 材质是 新_深灰件
+   *   台体盒 = 台上件实测包围盒 x −0.9413~−0.0769 / y 1.6502~2.1274 / z 0.6526~1.0821
+   *   外扩 20 mm 取包。这个判据不会误伤紧邻的件：
+   *     · 工作台_台面01 / 台面03（台面与框架）横跨整张工作台 → 不完全在盒内 → 保留
+   *     · 吸盘 / 夹爪（VAC_* / GRIP_*）此时还没建（FlowAction 在合批之后才 new）→ 不受影响
+   *     · 工作台_工装06（点胶阀座，y 2.187~2.199）伸出盒顶 → 单独按名字补一刀（第 109 轮）
+   *
+   * 新台体照样挂在 this.scene 下、用场景世界坐标直接摆位（与吸盘位封板同一套口径），
+   * 节点名沿用 工作台_工装01 —— ARM_LABELS 里「末端放置台」这条标签按这个名字 +
+   * 相对锚点找它，包围盒与旧台逐位相同，落点一个像素都不用改。
+   *
+   * 旧吸盘 / 旧夹爪 / 台面上那块旧固定盘已由 tools/plate_from_stl.js 在离线阶段剔掉
+   * （同一套判据），所以这里只需要把台体摆上去，#carve* 两个运行时挖除会跳过。
+   */
+  #replacePlaceTable() {
+    const src = this.placeTableScene;
+    if (!src) { console.warn('[Twin] 未拿到末端放置台 STL 资产：保留原模型台体'); return; }
+
+    const B = { x0: -0.963, x1: -0.055, y0: 1.638, y1: 2.147, z0: 0.631, z1: 1.104 };
+    // 台面上的配件（第 109 轮：跟台体一起下架）。工装06 是点胶阀座，b 盒顶 2.147 盖不到它
+    // （y 2.187~2.199），只能按名字点；89/90/91 是三块定位块，盒内判据已经能盖到。
+    const MOUNTED = /^工作台_工装(06|89|90|91)$/;
+    const gone = [], hitList = [];
+    let tris = 0;
+    // 先收集、再统一摘 —— 不能在 traverse 里边遍历边 remove：父节点 children 数组会前移，
+    // 紧接着的兄弟节点会被整段跳过（这一带 49 个件挨得很近，漏一个就漏一大块）。
+    this.root.traverse(o => {
+      if (!o.isMesh || !o.geometry) return;
+      const bb = new THREE.Box3().setFromObject(o);
+      const inBox = bb.min.x > B.x0 && bb.max.x < B.x1 && bb.min.y > B.y0 && bb.max.y < B.y1
+        && bb.min.z > B.z0 && bb.max.z < B.z1;
+      if (!inBox && !MOUNTED.test(o.name || '')) return;
+      // 只撤 新_深灰件：这一带的其它材质件（台面 / 柜体）不可能完全落在盒内，加这层是保险
+      const mn = (o.material && o.material.name) || '';
+      if (mn && mn !== '新_深灰件') return;
+      const g = o.geometry;
+      tris += g.index ? g.index.count / 3 : g.attributes.position.count / 3;
+      gone.push(o.name);
+      hitList.push(o);
+    });
+    for (const o of hitList) if (o.parent) o.parent.remove(o);
+    // 已从场景摘掉的件 parent 变 null，直接从部件清单里剔干净（部件树 / 拾取 / 悬停都不再列出）
+    this.meshes = this.meshes.filter(m => !!m.parent);
+    if (!gone.length) { console.warn('[Twin] 末端放置台撤件：一个都没匹配到（坐标需复核）'); return; }
+
+    // 摆上新台体
+    const grp = new THREE.Group();
+    grp.name = 'PLACE_TABLE';
+    src.traverse(o => {
+      if (!o.isMesh) return;
+      o.castShadow = true; o.receiveShadow = true;
+      o.frustumCulled = true;
+      o.userData.noBatch = true;                    // 单件大网格，不进合批，保持独立可拾取
+      o.userData.cn = '末端放置台';
+      o.userData.matOriginal = o.material;
+      o.userData.emissiveOriginal = o.material.emissive ? o.material.emissive.clone() : null;
+      grp.add(o);
+      if (this.meshes) this.meshes.push(o);
+    });
+    this.scene.add(grp);
+    this.placeTable = grp;
+    this.placeTableSTL = true;
+    src.updateMatrixWorld(true);
+    const nb = new THREE.Box3().setFromObject(grp);
+    console.info('[Twin] 末端放置台（平面版）已装配：撤掉旧台体与台上配件 ' + gone.length + ' 件 / ' + tris
+      + ' 个三角面，新台体 ' + (grp.children[0] && grp.children[0].geometry.index
+        ? grp.children[0].geometry.index.count / 3 : 0) + ' 面，包围盒 '
+      + nb.min.toArray().map(v => v.toFixed(4)).join(',') + ' ~ '
+      + nb.max.toArray().map(v => v.toFixed(4)).join(','));
+  }
+
+  /* ---------- 夹爪静置装进最右侧空位（第 111 轮） ----------
+   * 用户给「D:/WorkBuddy/芯片/夹爪.STL」（与第 105 轮那份 MD5 完全一致），要求
+   * 「通过精准对点位，从上往下装进末端放置台最右边的空位」，并强调位置以截图为准。
+   *
+   * 摆位全部在离线阶段烘进顶点（tools/grip_seat_from_stl.js）：
+   *   TX = 283.5 mm —— 夹爪顶板中心 x 25 → 右侧空位中心 x 308.5
+   *   TY = TZ = 0  —— x/z/y 与末端放置台本就是同一套 CAD 坐标
+   * 依据（实测，不是估的）：
+   *   · 右侧空位 = 跑道形沉槽 x 276~340 / z 486~584 / 深 13 mm，中央贯通孔 x 280~338 / z 518~558，
+   *     两枚 φ6 定位销 (x≈309, z≈505)、(x≈309, z≈565)，销顶齐台面；
+   *   · 旧台（末端放置台.STL）上那具 Ø48 圆凸台，第 108 轮实测圆心世界 (x −0.205, z 0.8675)
+   *     = 本坐标系 (308.5, 535.70)、顶 2.1274 —— 与夹爪顶部圆盘的圆心、顶面 (2.1274) 完全重合，
+   *     说明该夹爪原本就装在最右侧这一位；
+   *   · 夹爪最低点 1.7958 与第 108 轮在台板腹下扫到的悬垂件 y 1.79~1.95 / z 0.772~0.796 吻合。
+   * 所以本轮是「复原它本来的装配位置」，不是重新找地方摆。
+   *
+   * 挂 this.scene（与 BATCH_* 同层），noBatch + 独立 userData.cn —— 可单独拾取、
+   * 会进部件树，但**不进合批**，也不会被流程动画带着走。
+   */
+  #addGripSeated() {
+    const src = this.gripSeatScene;
+    if (!src) { console.warn('[Twin] 未拿到夹爪静置资产：末端放置台最右侧空位保持为空'); return; }
+    const grp = new THREE.Group();
+    grp.name = 'GRIP_SEATED';
+    src.traverse(o => {
+      if (!o.isMesh) return;
+      o.castShadow = true; o.receiveShadow = true;
+      o.frustumCulled = true;
+      o.userData.noBatch = true;
+      o.userData.cn = '夹爪';
+      o.userData.matOriginal = o.material;
+      o.userData.emissiveOriginal = o.material.emissive ? o.material.emissive.clone() : null;
+      grp.add(o);
+      if (this.meshes) this.meshes.push(o);
+    });
+    this.scene.add(grp);
+    this.gripSeated = grp;
+    src.updateMatrixWorld(true);
+    const bb = new THREE.Box3().setFromObject(grp);
+    const tri = grp.children.reduce((s, o) => s + (o.isMesh && o.geometry
+      ? (o.geometry.index ? o.geometry.index.count / 3 : o.geometry.attributes.position.count / 3) : 0), 0);
+    this.#splitGripJaws();                 // 【第 115 轮】拆出两片可动爪指
+    console.info('[Twin] 夹爪已装进末端放置台最右侧空位：' + grp.children.length + ' 件 / ' + tri + ' 面，包围盒 '
+      + bb.min.toArray().map(v => v.toFixed(4)).join(',') + ' ~ '
+      + bb.max.toArray().map(v => v.toFixed(4)).join(',')
+      + '（夹爪顶 ' + bb.max.y.toFixed(4) + '，台面 2.1202，高出 '
+      + ((bb.max.y - 2.1202) / (this.normalizeScale || 1) * 1000).toFixed(1) + ' mm）');
+  }
+
+  /* ---------- 第 115 轮：把台上那只夹爪拆成「本体 + 两片爪指」 ----------
+   * 用户要求（截图 Clipboard_Screenshot-1.png）：法兰把夹爪**放进 / 取出**末端放置台时，
+   * 两片爪指是**向内收缩**的，否则爪指会从台板里穿出来（穿模）；真正夹取物体时，
+   * 两片爪指要有明显的内外伸缩行程。
+   *
+   * grip_seated.glb 是 STL 直出的**整块网格**（70 092 面 / 270 个连通块），爪指与本体
+   * 在拓扑上并不相连，所以可以按连通块拆开单独驱动：
+   *   · 本体底面（爪指挂接面）= 台面下 80 mm（实测 y −80 mm 那一层）；
+   *   · 两根指体 Φ10×56、4 块深色爪垫、以及指尖那几片钣金，**整块**都在这条面以下，
+   *     且中心偏离轴线 |z| > 20 mm → 判为爪指，按中心 z 的正负分给 N / P；
+   *   · 其余（Φ48 顶盘、50×80 底板、四角螺栓台、本体、挂边）一律归本体。
+   * 三块**共用同一套顶点属性**、只各带自己的 index，所以拆分不增加显存；
+   * 位移放在 object.position 上，绕本体局部 ±z 平移（爪指就等于在挂边上滑动）。
+   */
+  #splitGripJaws() {
+    const grp = this.gripSeated;
+    if (!grp) return;
+    grp.updateMatrixWorld(true);
+
+    const S = 2.386016545956327e-3;
+    const TABLE_TOP = 2.1202;
+    const PALM_Y = TABLE_TOP - 80 * S;        // 本体底面（爪指挂接面）
+    const LIMIT_Y = PALM_Y + 0.0006;          // 只收「整块都在此面以下」的连通块
+    const MIN_Z = 27 * S;                     // 距轴线 27 mm 以外才算爪指（指身 31~39，根部台肩 21~31 归本体）
+
+    const src = [];
+    grp.traverse(o => { if (o.isMesh) src.push(o); });
+    // 夹爪轴线（世界 z）：整件在 z 上左右对称，包围盒中心就是轴线
+    const bbAll = new THREE.Box3().setFromObject(grp);
+    const AXIS_Z = (bbAll.min.z + bbAll.max.z) / 2;
+
+    const body = new THREE.Group(); body.name = 'GRIP_BODY';
+    const jawN = new THREE.Group(); jawN.name = 'GRIP_JAW_N';
+    const jawP = new THREE.Group(); jawP.name = 'GRIP_JAW_P';
+    body.userData.cn = '夹爪'; jawN.userData.cn = '夹爪·爪指'; jawP.userData.cn = '夹爪·爪指';
+
+    const v = new THREE.Vector3();
+    let nJawTri = 0, nBodyTri = 0;
+    const zr = { N: [1e9, -1e9], P: [1e9, -1e9], B: [1e9, -1e9] };   // 各组 z 跨度（世界）
+
+    for (const m of src) {
+      const geo = m.geometry, pos = geo.attributes.position;
+      const N = pos.count, idx = geo.index;
+      const par = new Int32Array(N);
+      for (let i = 0; i < N; i++) par[i] = i;
+      const find = a => { while (par[a] !== a) { par[a] = par[par[a]]; a = par[a]; } return a; };
+      const uni = (a, b) => { a = find(a); b = find(b); if (a !== b) par[a] = b; };
+      if (idx) {
+        const ia = idx.array;
+        for (let t = 0; t < ia.length; t += 3) { uni(ia[t], ia[t + 1]); uni(ia[t + 1], ia[t + 2]); }
+      } else {
+        for (let t = 0; t < N; t += 3) { uni(t, t + 1); uni(t + 1, t + 2); }
+      }
+
+      // 逐连通块统计世界包围盒
+      const info = new Map();
+      for (let i = 0; i < N; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+        const r = find(i);
+        let c = info.get(r);
+        if (!c) { c = { n: 0, miny: 1e9, maxy: -1e9, minz: 1e9, maxz: -1e9, sz: 0 }; info.set(r, c); }
+        c.n++;
+        if (v.y < c.miny) c.miny = v.y;
+        if (v.y > c.maxy) c.maxy = v.y;
+        if (v.z < c.minz) c.minz = v.z;
+        if (v.z > c.maxz) c.maxz = v.z;
+        c.sz += v.z;
+      }
+      const kind = new Map();
+      for (const [r, c] of info) {
+        const cz = c.sz / c.n - AXIS_Z;              // 相对轴线
+        const isJaw = (c.maxy < LIMIT_Y) && Math.abs(cz) > MIN_Z;
+        const k = isJaw ? (cz > 0 ? 'N' : 'P') : 'B';
+        kind.set(r, k);
+        if (c.minz < zr[k][0]) zr[k][0] = c.minz;
+        if (c.maxz > zr[k][1]) zr[k][1] = c.maxz;
+      }
+
+      // 按归属重排 index（三角形整块跟着走）
+      const iB = [], iN = [], iP = [];
+      const tri = idx ? idx.count : N;
+      for (let t = 0; t < tri; t += 3) {
+        const a = idx ? idx.array[t] : t;
+        const b = idx ? idx.array[t + 1] : t + 1;
+        const c = idx ? idx.array[t + 2] : t + 2;
+        const k = kind.get(find(a)) || 'B';
+        const dst = k === 'N' ? iN : (k === 'P' ? iP : iB);
+        dst.push(a, b, c);
+      }
+      nJawTri += (iN.length + iP.length) / 3;
+      nBodyTri += iB.length / 3;
+
+      const mk = (name, arr, target) => {
+        const g2 = new THREE.BufferGeometry();
+        for (const k in geo.attributes) g2.setAttribute(k, geo.attributes[k]);
+        g2.setIndex(arr);
+        /* 三块共用同一套顶点属性 → computeBoundingBox() 会退化成「整件」尺寸，
+         * 这里按 index 子集精确算，否则视锥剔除不准、也量不出爪指真实 z 跨度。 */
+        const bb = new THREE.Box3();
+        const tmp = new THREE.Vector3();
+        for (let i = 0; i < arr.length; i++) {
+          tmp.fromBufferAttribute(pos, arr[i]);
+          bb.expandByPoint(tmp);
+        }
+        g2.boundingBox = bb;
+        g2.boundingSphere = bb.getBoundingSphere(new THREE.Sphere());
+        const mesh = new THREE.Mesh(g2, m.material);
+        mesh.name = name;
+        mesh.castShadow = m.castShadow; mesh.receiveShadow = m.receiveShadow;
+        mesh.userData = { ...m.userData };
+        target.add(mesh);
+        if (this.meshes) {
+          const at = this.meshes.indexOf(m);
+          if (at >= 0) this.meshes.splice(at, 1, mesh); else this.meshes.push(mesh);
+        }
+        return mesh;
+      };
+      mk(m.name, iB, body);                              // 本体沿用原名（标签/部件树还认它）
+      mk(m.name + '_JAW_N', iN, jawN);
+      mk(m.name + '_JAW_P', iP, jawP);
+
+      if (m.parent) m.parent.remove(m);
+      const at = this.meshes ? this.meshes.indexOf(m) : -1;
+      if (at >= 0) this.meshes.splice(at, 1);
+      m.geometry = null;
+    }
+
+    grp.add(body); grp.add(jawN); grp.add(jawP);
+
+    /* 爪指的自然位置与「能穿过台面孔」的收拢量，全部由几何反算，不写死：
+     * 最右位贯穿孔（第 115 轮射线实测）相对席位居中轴 z −16 ~ +20 mm、x ±37 mm，
+     * 两侧各有一枚凸到台面的 φ6 定位销（z ≈ ±30）。爪指收拢后 z 跨度必须落进孔内。 */
+    jawN.updateMatrixWorld(true); jawP.updateMatrixWorld(true);
+    const AZ = AXIS_Z;                              // 夹爪轴线（世界 z）
+    const HOLE_LO = -16 * S, HOLE_HI = 20 * S;      // 贯穿孔相对轴线的 z 范围（z −16 ~ +20 mm）
+    const dN = HOLE_HI - (zr.N[1] - AZ);             // N 侧允许的最大外移（≤0）
+    const dP = (zr.P[0] - AZ) - HOLE_LO;             // P 侧允许的最大外移（≤0）
+    const dTuck = Math.min(dN, dP, 0) - 0.0006;      // 再收 0.6 mm 留余量
+
+    this.gripJaw = {
+      n: jawN, p: jawP,
+      half0: 30.4 * S,                 // 自然半内距（世界）
+      zN: [zr.N[0] - AZ, zr.N[1] - AZ],   // 相对轴线（米）
+      zP: [zr.P[0] - AZ, zr.P[1] - AZ],
+      dTuck,                           // 收拢时的平移量（负 = 向轴线）
+      gapNow: null,
+      gapTuckMM: (30.4 + dTuck / S) * 2,
+    };
+    console.info('[Twin] 夹爪爪指已拆出：本体 ' + nBodyTri + ' 面 / 爪指 ' + nJawTri
+      + ' 面；自然内距 ' + (this.gripJaw.half0 * 2 / S).toFixed(1) + ' mm，'
+      + '收进台面孔的内距 ' + this.gripJaw.gapTuckMM.toFixed(1) + ' mm（孔 z −16~+20），'
+      + '爪指 z 跨度 N [' + ((zr.N[0] - AZ) / S).toFixed(1) + ',' + ((zr.N[1] - AZ) / S).toFixed(1)
+      + '] / P [' + ((zr.P[0] - AZ) / S).toFixed(1) + ',' + ((zr.P[1] - AZ) / S).toFixed(1) + '] mm');
+  }
+
+  /** 【第 115 轮】设置台上那只夹爪的爪指内距（真实 mm）；负值/NaN 忽略 */
+  setGripJawGap(mm) {
+    const j = this.gripJaw;
+    if (!j || !(mm === mm)) return;
+    const S = 2.386016545956327e-3;
+    const d = (mm * 0.5) * S - j.half0;         // 相对自然位的内移量
+    j.n.position.z = d;
+    j.p.position.z = -d;
+    j.gapNow = mm;
+  }
+
+  /* ---------- 吸盘装进末端放置台**中间**的空位（第 112 轮） ----------
+   * 用户把 D:/WorkBuddy/芯片/吸盘.stl（与第 105 轮 models/cup_src.stl MD5 完全一致）装回台上，
+   * 明确要求「装到末端放置台的中间空位、从上面往下按定位点放进去、不是连在台板下面」。
+   *
+   * 【位置怎么定的】tools/cup_seat_from_stl.js 在烘制阶段就把平移量乘进顶点：
+   *   TX 184.15 / TY 0.3 / TZ 0
+   * 依据（tools/qa/_scratch/round112/_hmap.js、_center.js、_fit.js，1 mm 高度图）：
+   *   · 中间位坑口外沿 x 178~242 / z 486~586 → 中心 (209.3, 537.0)
+   *   · 坑底平面 x 186~232 / z 496~577 → 中心 (209, 536.5)，标高 −12（45° 斜壁、无台阶）
+   *   · 中央通孔 x 188~230 / z 512~562 → 中心 (209, 537)，完全贯穿（吸盘腹下部分从这里下去）
+   *   · 两枚 φ6 定位销 (208.8, 507) / (209.0, 567)，销顶 = 台面标高
+   *   · 吸盘轴线 (25.00, 537.00) → TX = 209.15 − 25.00 = 184.15，TZ = 0
+   *   · TY：干涉求解显示 ty=0 时吸盘底板正好落在坑底 −12.0（最小间隙 0.00 mm），
+   *     即这份 STL 的 y 本来就是「坐到坑底」的标高；抬 0.3 mm 只为避开共面 z-fighting。
+   *
+   * 【交叉验证】按这个位置摆出来的轴线：世界 x −0.4423 / z 0.8706，
+   * 与第 105 轮在旧台上实测的吸盘圆柱轴心（−0.4425 / 0.871）差 0.2 / 0.4 mm。
+   * 也就是说这不是「另找地方摆」，而是复原它原本的装配位置，而这个位置正好是中间那位。
+   *
+   * 挂 this.scene（与 BATCH_* 同层），noBatch + 独立 userData.cn —— 可单独拾取、
+   * 进部件树，但不进合批，也不会被流程动画带着走。
+   */
+  #addCupSeated() {
+    const src = this.cupSeatScene;
+    if (!src) { console.warn('[Twin] 未拿到吸盘静置资产：末端放置台中间空位保持为空'); return; }
+    const grp = new THREE.Group();
+    grp.name = 'CUP_SEATED';
+    // 【坑】不能在 src.traverse() 里边遍历边 grp.add(o) —— add 会把 o 从 src.children 摘走，
+    // 数组前移，紧接着的兄弟节点就被整段跳过（第 105 轮撤件时踩过一次）；更糟的是 Three 的
+    // traverse 内部缓存了 children.length，前移后 children[i] 会变成 undefined 直接抛
+    // 「Cannot read properties of undefined (reading 'traverse')」。
+    // 这份 GLB 有两个子件（铝件 + 橡胶吸嘴），所以必须先收集、再统一挂。
+    const hitList = [];
+    src.traverse(o => { if (o.isMesh) hitList.push(o); });
+    for (const o of hitList) {
+      o.castShadow = true; o.receiveShadow = true;
+      o.frustumCulled = true;
+      o.userData.noBatch = true;
+      o.userData.cn = '吸盘';
+      o.userData.matOriginal = o.material;
+      o.userData.emissiveOriginal = o.material.emissive ? o.material.emissive.clone() : null;
+      grp.add(o);
+      if (this.meshes) this.meshes.push(o);
+    }
+    this.scene.add(grp);
+    this.cupSeated = grp;
+    src.updateMatrixWorld(true);
+    const bb = new THREE.Box3().setFromObject(grp);
+    const tri = grp.children.reduce((s, o) => s + (o.geometry.index ? o.geometry.index.count / 3 : o.geometry.attributes.position.count / 3), 0);
+    console.info('[Twin] 吸盘已装进末端放置台中间空位：' + grp.children.length + ' 件 / ' + tri + ' 面，包围盒 '
+      + bb.min.toArray().map(v => v.toFixed(4)).join(',') + ' ~ '
+      + bb.max.toArray().map(v => v.toFixed(4)).join(',')
+      + '（吸盘顶 ' + bb.max.y.toFixed(4) + '，台面 2.1202，高出 '
+      + ((bb.max.y - 2.1202) / (this.normalizeScale || 1) * 1000).toFixed(1) + ' mm）');
+  }
+
+  /* ---------- 末端放置台腹下那组「吸盘」：从合批网格里挖掉（第 71 轮） ----------
+   * 流程二要让法兰盘去「吸取吸盘」再放回，所以这组吸盘必须是**可以单独搬走**的件。
+   * 但它是 工作台_工装01（台板 + 四条腿 + 腹下吸盘）这个复合 mesh 的一部分，
+   * 无法单独隐藏/移动 → 与盒子台格位凸台同一套处理：
+   * 把落在吸盘包围盒里的三角面从合批网格里剔掉，再由 FlowAction 的 FLOW_VAC 替身顶上。
+   *
+   * 实测（probe_cup_tris.js 质心统计）：
+   *   吸盘组 2980 个三角形，质心 x −0.4712~−0.4144 / y 1.8758~2.0450 / z 0.8181~0.9230
+   *   （Φ24 吸嘴 + Φ12 颈 + U 形抱箍 + 短行程气缸，整组吊在台板腹下）
+   * 台板本体在 y 2.0797~2.1274，所以上限取 2.050 绝不会伤到板。
+   * 紧邻的流程一件「夹爪」（x −0.249~−0.137）不在范围内，不受影响。
+   */
+  #carveVacuumCup() {
+    // 第 105 轮：整台已换成 STL 重建件，旧吸盘 / 旧固定盘在 tools/plate_from_stl.js 里
+    // 就用同一套判据剔掉了，这里不用再挖（此时 BATCH 里已经没有这张台的任何三角面）。
+    if (this.placeTableSTL) {
+      console.info('[Twin] 末端放置台为 STL 重建件：旧吸盘与旧固定盘已在离线阶段剔除，跳过运行时挖除');
+      return;
+    }
+    // 第 101 轮：吸盘换成用户给的 STL 真几何后，挖除范围改成「以吸盘轴线为心的竖直圆柱」，
+    // 而不是原来的矩形盒 —— 旧件是 Ø56 的圆法兰，矩形盒（x 半宽只有 0.0325）在 x 方向
+    // 盖不住它的边缘，会沿台板下表面留一圈残片；Y 上限也从 2.050 抬到 2.0795（台板下表面
+    // 实测就在 y=2.0800，393 个水平面片全部落在这一层），把旧件的顶段一起清掉。
+    const AX = -0.4425, AZ = 0.871;    // 吸盘轴线（FLOW_VAC 的 VAC_POS.x / .z）
+    const R = 0.070;                   // 挖除半径：旧件最大 r 0.0594，留 10 mm 余量
+    const Y0 = 1.870, Y1 = 2.0795;     // 1.870 = 旧吸嘴面上方 44 mm；2.0795 = 台板下表面下方 0.5 mm
+
+    /* 【第 104 轮】旧件的「固定盘」——台面上凸起 3.3 mm 的那块环形安装板
+     * （用户截图里带四个 M 沉孔、中间一个 27×27 方孔、孔壁带竖向细纹的那块）。
+     * 实测（0.5 mm 分层 + 3 mm 网格）：
+     *   · 顶面 y 2.1274（凸出台面 2.1195 约 3.3 mm）
+     *   · 板体一路向下贯通整个台板厚度，底就是台板下表面 2.0797
+     *   · 外轮廓 x −0.510~−0.375 / z 0.795~0.945（约 56 × 63 mm 圆角矩形）
+     *   · 中心 27.4 × 27.4 mm 竖直通孔（每 0.5 mm 层稳定 720 个面 —— 就是截图里的竖纹）
+     *   · 四角各有一根 M 沉头螺柱，从顶面一直伸到板底
+     * 第 101 轮只挖到 2.0795，这块板整块留在了台面上；用户这次点名要删。
+     * 盒子取「板体外轮廓内侧 0.5 mm」：挖完边界正好落在板与台面原本的台阶线上，
+     * 不会把台面切出锯齿，也不会在台面上豁口子。 */
+    const BD = { x0: -0.5095, x1: -0.3755, z0: 0.7955, z1: 0.9445, y0: 2.0790, y1: 2.1278 };
+    const OLD = (typeof window !== 'undefined') && window.__CUP104_OLD;   // 取证开关：跳过「删旧盘」
+    this.root.updateMatrixWorld(true);
+    let cut = 0, cutCyl = 0, cutBoard = 0;
+    this.scene.traverse(o => {
+      if (!o.isMesh || !/^BATCH_/.test(o.name)) return;
+      const g = o.geometry, pos = g.attributes.position, idx = g.index;
+      if (!idx) return;
+      const m = o.matrixWorld;
+      const a = new THREE.Vector3(), b2 = new THREE.Vector3(), c = new THREE.Vector3(), ctr = new THREE.Vector3();
+      const keep = [];
+      let n = 0;
+      const inBox = (v) => v.x > BD.x0 && v.x < BD.x1 && v.z > BD.z0 && v.z < BD.z1
+        && v.y > BD.y0 && v.y < BD.y1;
+      for (let i = 0; i < idx.count; i += 3) {
+        const i0 = idx.getX(i), i1 = idx.getX(i + 1), i2 = idx.getX(i + 2);
+        a.fromBufferAttribute(pos, i0); b2.fromBufferAttribute(pos, i1); c.fromBufferAttribute(pos, i2);
+        ctr.set((a.x + b2.x + c.x) / 3, (a.y + b2.y + c.y) / 3, (a.z + b2.z + c.z) / 3).applyMatrix4(m);
+        const r = Math.hypot(ctr.x - AX, ctr.z - AZ);
+        const inCyl = r < R && ctr.y > Y0 && ctr.y < Y1;
+        // 固定盘用「三顶点全在盒内」—— 边界上的三角形整片留下，切口落在原有棱线上，
+        // 不会出现斜切的锯齿/翘片（质心判据会切一半，渲染出来就是一圈毛刺）。
+        const inBoard = !OLD && inBox(a) && inBox(b2) && inBox(c);
+        if (inCyl || inBoard) {
+          n++;
+          if (inCyl) cutCyl++; else cutBoard++;
+        } else keep.push(i0, i1, i2);
+      }
+      if (!n) return;
+      g.setIndex(keep);
+      g.computeBoundingBox(); g.computeBoundingSphere();
+      cut += n;
+    });
+    if (!cut) { console.warn('[Twin] 吸盘挖除：没有剔到三角面（坐标需复核）'); return; }
+    this.scene.updateMatrixWorld(true);
+    console.info('[Twin] 末端放置台腹下吸盘已挖除：剔除 ' + cut + ' 个三角面'
+      + '（本体 ' + cutCyl + ' + 旧固定盘 ' + cutBoard + '，第 106 轮起不再补新件）');
+  }
+
+  /* ---------- 末端放置台腹下那具「夹爪」：挖掉模型自带的旧件（第 102 轮） ----------
+   * 旧件不在 工作台_工装01 里，而是并进了合批网格 BATCH_新_深灰件（tools/qa/_grip102_hist.js
+   * 实测：那一带 27006 个三角面全部属于这一个网格，工装01 里一个都没有）。
+   * 实测轮廓（5 mm 一格的面格直方图）：
+   *   沿 x 从 −0.245 到 −0.145（两侧立轨各约 20 mm 宽），沿 z 从 0.855 到 0.975
+   *   （两只爪指分别在 z 0.86~0.88 与 0.94~0.965），顶面就贴在台板下表面 2.0745。
+   * 挖除盒按这个轮廓外扩 10 mm；四边都留了余量避开：
+   *   台腿（x ≈ −0.11、z ≈ 1.04）、台板本体（y ≥ 2.0745）、吸盘（z < 0.80）—— 都不在盒里。
+   */
+  #carveGripperTool() {
+    // 第 105 轮：同上 —— 旧夹爪已在 tools/plate_from_stl.js 里离线剔除。
+    if (this.placeTableSTL) {
+      console.info('[Twin] 末端放置台为 STL 重建件：旧夹爪已在离线阶段剔除，跳过运行时挖除');
+      return;
+    }
+    const B = { x0: -0.272, x1: -0.140, y0: 1.7400, y1: 2.0745, z0: 0.8450, z1: 0.9850 };
+    this.root.updateMatrixWorld(true);
+    let cut = 0;
+    this.scene.traverse(o => {
+      if (!o.isMesh || !/^BATCH_/.test(o.name)) return;
+      const g = o.geometry, pos = g.attributes.position, idx = g.index;
+      if (!idx) return;
+      const m = o.matrixWorld;
+      const a = new THREE.Vector3(), b2 = new THREE.Vector3(), c = new THREE.Vector3(), ctr = new THREE.Vector3();
+      const keep = [];
+      let n = 0;
+      for (let i = 0; i < idx.count; i += 3) {
+        const i0 = idx.getX(i), i1 = idx.getX(i + 1), i2 = idx.getX(i + 2);
+        a.fromBufferAttribute(pos, i0); b2.fromBufferAttribute(pos, i1); c.fromBufferAttribute(pos, i2);
+        ctr.set((a.x + b2.x + c.x) / 3, (a.y + b2.y + c.y) / 3, (a.z + b2.z + c.z) / 3).applyMatrix4(m);
+        if (ctr.x > B.x0 && ctr.x < B.x1 && ctr.y > B.y0 && ctr.y < B.y1 && ctr.z > B.z0 && ctr.z < B.z1) n++;
+        else keep.push(i0, i1, i2);
+      }
+      if (!n) return;
+      g.setIndex(keep);
+      g.computeBoundingBox(); g.computeBoundingSphere();
+      cut += n;
+    });
+    if (!cut) { console.warn('[Twin] 夹爪挖除：没有剔到三角面（坐标需复核）'); return; }
+    this.scene.updateMatrixWorld(true);
+    console.info('[Twin] 末端放置台腹下夹爪已挖除：剔除 ' + cut + ' 个三角面（第 106 轮起不再补新件）');
+  }
+
+  /* ---------- 第 106 轮：模型自带的「补_夹爪_*」九件也从拾取清单里摘掉 ----------
+   * 这九件是原始 GLB 里挂在 J6 法兰上的那只气爪（补_夹爪_蓝色本体 / 法兰 / 导向块 /
+   * 过渡块 / 气管接头 / 指±1 / 爪头±1），第 71 轮起就被 visible=false 藏起来、改由流程里的
+   * 替身承担，但一直还留在 viewer.meshes 里 —— 也就是说部件树的「机械臂本体」组里还挂着
+   * 九行名叫「夹爪」的条目，鼠标扫过去也能选中一个看不见的东西。
+   * 本轮用户要求「不能有任何残留」，所以：
+   *   · 对象本身**留在场景图里**（gripPoint() 要用 爪头±1 的世界包围盒算爪口中心，
+   *     流程一/六/八 把盒子挂上去靠的就是这个点，删掉对象会在 setGrip 时抛异常）；
+   *   · 从 viewer.meshes 摘掉 → 部件树不再列、射线也拾不到；
+   *   · visible 强制 false，配合 FlowAction 里 setGripMounted 的 toolsRemoved 判断，
+   *     流程里再也不会把这只旧气爪显示出来。 */
+  #retireArmGripper() {
+    const gone = [];
+    this.meshes = this.meshes.filter(m => {
+      const hit = /^补_夹爪/.test(m.name || '');
+      if (hit) { m.visible = false; gone.push(m.name); }
+      return !hit;
+    });
+    if (gone.length) {
+      console.info('[Twin] 机械臂原配气爪 ' + gone.length + ' 件已退出拾取清单（对象保留供流程算爪口，永久隐藏）');
+    }
+  }
+
+  /* ---------- 盒子台格位开挖：把第二/第三格 GLB 自带的深灰定位凸台挖掉 ----------
+   * 实测（tools/qa/probe_layers.js 竖射线逐层）：
+   *   第一格 x=+0.3004：格内只有浅坑，坑底 2.0558、台面 2.0680 → 盒子坐 2.0678，只露约 6 mm
+   *   第二格 x=+0.1107：格内还长着一只 114.5 mm 高的深灰定位凸台（工装143 顶面 2.1823）
+   *   第三格 x=−0.0802：同上（工装142 顶面 2.1823）
+   * 凸台与盒子同为深灰，在屏幕上就是「格子里还有一只盒子」；第三格再叠上流程盒，
+   * 就成了用户看到的「两只叠一起、夹走一只还剩一只」。
+   * 做法：把合批网格里「落在格位足迹内、台面以上」的三角面剔掉（只剔凸台本体，
+   *      台面的大三角面质心远在格位之外，不会被误伤），再补一块浅灰底板封住开口，
+   *      底板顶面 2.0558 = 第一格坑底高度 → 三格从此同构。
+   */
+  /**
+   * 【第 142 轮】摄像头 1 的安装座绕立柱竖轴转开 90° —— 让机器人腕部壳体从它旁边走过去。
+   *
+   * 现象（用户截图）：下料/搬运时，白色腕部壳体（IRB_J4_WRIST，那个钟形罩）与摄像头 1
+   * 的支架「始终」咬在一起，看着像穿模。
+   *
+   * 实测（tools/qa/probe142p/r/w，世界米）：
+   *   · 取盒位 TCP (0.916, 2.129, 0.760)，工具轴竖直 → 腕心恒在 (0.916, 2.616, 0.760)，
+   *     两者相差 487 mm，是「法兰→夹爪」这段固定长度 —— **这个点没有任何姿态自由度**；
+   *   · 钟形罩在该高度是 φ320~400 的锥壳：y 2.58 时 x 跨 0.711~1.075，y 2.72 时 x 跨 0.574~1.027；
+   *   · 摄像头那一整件（底座圆法兰 + 立柱 + 横臂 + 相机盒）实测包围盒
+   *     x 0.987~1.197 / y 2.581~2.819 / z 0.700~0.820，就卡在钟罩的口里，
+   *     面间距只有 0.3~1.3 mm（probe142r 逐帧扫 3.6 万帧，流程一/二/四/八共 6 个窗口）。
+   *
+   * 为什么不能靠「调机器人角度」解决：
+   *   保住 TCP（盒子在带面上、夹爪要垂直下爪）+ 工具轴竖直，这两条一共 5 个约束，
+   *   而这条臂在这一段只有 j1/j2/j3/j5 四个自由度（j4 恒 0、j6 = j1 用来锁夹爪朝向），
+   *   姿态是被唯一确定的。probe142w 把「绕 TCP 俯仰」两个方向各扫到 16°：
+   *   12° 才 12 mm、14° 才 28 mm，而 12° 的倾斜会让 L 形夹爪的上压板扎进盒子顶面 14 mm
+   *   —— 那是「引起其它问题」，用户明确不许。
+   *   底座本身挂在 40×40 立柱（中心 x 1.170 / z 0.760，y 2.0~3.106）上、悬臂伸出 200 mm，
+   *   x 方向再让就撞立柱、z 方向本来就没地方 —— 它能做的调节只有「沿立柱上滑」和「绕立柱转位」。
+   *
+   * 先试了上滑 280 mm：失败。这条壳体的 +x 面从 y 2.55 竖直延伸到 y 2.90，上移后新位置
+   *   （y 2.861）仍旧贴着壳壁，实测面间距还是 0.4 mm（verify142 第一版）。
+   * 改成绕立柱转位：probe142x 从 (1.05, 0.76) 垂直下打，底座 2.581 以下直到带面 2.007 全空 ——
+   *   它不站在横梁上，夹块是唯一支承，所以「绕竖轴转」在物理上是合法的调节。
+   *
+   * 做法：把这一坨三角面（三个顶点都落在 ROI 内的才算；竖直立柱的长三角形顶点跨出 ROI，
+   *   天然不会被选中）绕 (1.170, 0.760) 的竖轴转 −90°。悬臂从 −x 摆到 +z，
+   *   整件到取件轴（0.916, 0.760）的距离由 0.135 m 变成 0.27 m 开外。
+   * 实测（probe142y 绕竖轴扫 −120°~+120°）：原姿态 1.0 mm，−75°/−90° 之后 64~66 mm。
+   *
+   * 注意：只转顶点、**不重算法线**（旋转是刚体变换，法线随旋转矩阵走的是同一套；
+   *   而 computeVertexNormals 会把整批 21.5 万顶点的平滑法线重排，铝型材高光会变）；
+   *   包围盒/包围球必须重算，否则视锥剔除会出错。
+   */
+  #liftCamBracket() {
+    const ROI = { x0: 0.960, x1: 1.250, y0: 2.530, y1: 2.870, z0: 0.660, z1: 0.870 };
+    const CX = 1.170, CZ = 0.760;      // 立柱轴线（40×40 型材，中心）
+    const TH = -Math.PI / 2;           // −90°：悬臂从 −x 摆到 +z
+    const CO = Math.cos(TH), SI = Math.sin(TH);
+    const v = new THREE.Vector3();
+    let verts = 0, tris = 0;
+    const bb = new THREE.Box3();
+
+    this.scene.updateMatrixWorld(true);
+    this.scene.traverse(o => {
+      if (!o.isMesh || !/^BATCH_/.test(o.name)) return;
+      const g = o.geometry, pos = g.attributes.position, idx = g.index;
+      if (!idx) return;
+      /* 只处理世界矩阵＝单位阵的合批（世界坐标 == 局部坐标） */
+      const e = o.matrixWorld.elements;
+      const ident = Math.abs(e[0] - 1) < 1e-6 && Math.abs(e[5] - 1) < 1e-6 && Math.abs(e[10] - 1) < 1e-6
+        && Math.abs(e[12]) < 1e-6 && Math.abs(e[13]) < 1e-6 && Math.abs(e[14]) < 1e-6;
+      if (!ident) return;
+
+      const hit = new Set();
+      for (let i = 0; i < idx.count; i += 3) {
+        let ok = true;
+        for (let k = 0; k < 3; k++) {
+          v.fromBufferAttribute(pos, idx.getX(i + k));
+          if (v.x < ROI.x0 || v.x > ROI.x1 || v.y < ROI.y0 || v.y > ROI.y1 || v.z < ROI.z0 || v.z > ROI.z1) { ok = false; break; }
+        }
+        if (!ok) continue;
+        tris++;
+        for (let k = 0; k < 3; k++) hit.add(idx.getX(i + k));
+      }
+      if (!hit.size) return;
+      for (const i of hit) {
+        const x = pos.getX(i), z = pos.getZ(i);
+        bb.expandByPoint(v.set(x, pos.getY(i), z));
+        pos.setX(i, CX + (x - CX) * CO - (z - CZ) * SI);
+        pos.setZ(i, CZ + (x - CX) * SI + (z - CZ) * CO);
+      }
+      pos.needsUpdate = true;
+      g.computeBoundingBox(); g.computeBoundingSphere();
+      verts += hit.size;
+    });
+
+    if (!verts) { console.warn('[Twin] 摄像头 1 安装座转位：没有匹配到顶点（ROI 可能要复核）'); return; }
+    const f = n => n.toFixed(3);
+    console.info('[Twin] 摄像头 1 安装座绕立柱转 −90°：' + tris + ' 面 / ' + verts + ' 顶点，原包围盒 '
+      + [f(bb.min.x), f(bb.min.y), f(bb.min.z)].join(',') + ' ~ '
+      + [f(bb.max.x), f(bb.max.y), f(bb.max.z)].join(','));
+  }
+
+  #openCellSocket() {
+    const CELLS = [{ x: 0.1107, z: -1.2356 }, { x: -0.0802, z: -1.2356 }];
+    const HW = 0.058;      // 挖除半宽（格口约 120 mm，盒子 110 mm）
+    const Y0 = 2.0505;     // 从坑底略上方开始挖，保住台面本体（2.0680）
+    const Y1 = 2.30;
+
+    this.root.updateMatrixWorld(true);
+    let cut = 0;
+    this.scene.traverse(o => {
+      if (!o.isMesh || !/^BATCH_/.test(o.name)) return;
+      const g = o.geometry, pos = g.attributes.position, idx = g.index;
+      if (!idx) return;
+      const m = o.matrixWorld;
+      const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+      const ctr = new THREE.Vector3();
+      const keep = [];
+      let n = 0;
+      for (let i = 0; i < idx.count; i += 3) {
+        const i0 = idx.getX(i), i1 = idx.getX(i + 1), i2 = idx.getX(i + 2);
+        a.fromBufferAttribute(pos, i0); b.fromBufferAttribute(pos, i1); c.fromBufferAttribute(pos, i2);
+        ctr.set((a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, (a.z + b.z + c.z) / 3).applyMatrix4(m);
+        let drop = false;
+        if (ctr.y > Y0 && ctr.y < Y1) {
+          for (const cell of CELLS) {
+            if (Math.abs(ctr.x - cell.x) < HW && Math.abs(ctr.z - cell.z) < HW) { drop = true; break; }
+          }
+        }
+        if (drop) n++; else keep.push(i0, i1, i2);
+      }
+      if (!n) return;
+      g.setIndex(keep);
+      g.computeBoundingBox(); g.computeBoundingSphere();
+      cut += n;
+    });
+    if (!cut) { console.warn('[Twin] 盒子台格位开挖：没有剔到三角面（格位坐标可能需要复核）'); return; }
+
+    // 封底板：顶面 2.0558（= 第一格坑底），比坑沿低 12 mm，视觉上与第一格完全一致
+    const capMat = new THREE.MeshStandardMaterial({ color: 0xa6abb1, roughness: 0.72, metalness: 0.22 });
+    const caps = [];
+    for (const cell of CELLS) {
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.124, 0.008, 0.124), capMat);
+      cap.name = '补_盒台底板_' + (cell.x > 0 ? 'second' : 'third');
+      cap.userData.cn = '盒子台·格位底板';
+      cap.position.set(cell.x, 2.0558 - 0.004, cell.z);
+      cap.castShadow = false; cap.receiveShadow = true;
+      this.scene.add(cap);
+      caps.push(cap);
+    }
+    this.cellCaps = caps;
+    // 必须立刻刷新世界矩阵：紧接着 #placeCassetteBox() 会用射线打格底，
+    // 新加的底板若还停在默认矩阵（原点）上，射线就会穿过它打到 2.0439 的深腔底，
+    // 第二格的盒子会因此下沉 12 mm（实测踩过）。
+    this.scene.updateMatrixWorld(true);
+    console.info('[Twin] 盒子台格位开挖：剔除 ' + cut + ' 个三角面，两格补底板（顶面 2.0558）');
+  }
+
+  /* ---------- 盒子台格位摆盒子（第一/第二格常驻；第三格由流程夹走） ----------
+   * 盒子台 = 工作台_工装03（顶面 y 2.1728），顶面并排三个格位，间距 190 mm：
+   *   x ≈ −0.0802（定位凸台 工装142）、x ≈ +0.1107（定位凸台 工装143）、x ≈ +0.3004（工装74 光板）
+   *
+   * 【第 63 轮】用户视角是从台后往前看，屏幕左右与世界 x 相反 —— 屏幕最右 = 世界 x 最小。
+   *   所以 x = −0.0802 这一格才是用户说的「第三个（最右）盒子」，流程夹取它。
+   *
+   * 【第 65 轮修正】用户反馈：上一轮把盒子整体从第一格挪到第三格，结果他截图里
+   *   「第一格（屏幕最左 = 世界 x +0.3004）的盒子不见了」，而消失的却成了他画面最左那只。
+   *   要的效果是：**两只都摆着**，流程只夹走屏幕最右（第三格）那只，第一格原地不动。
+   *   → 摆了第一格 + 第三格两只。
+   * 【第 67 轮再改】用户又反馈「第三格（屏幕最右）多了一个盒子，把最上面的删掉」。
+   *   原因是第三格那只坐在凸台顶面（2.1823），比第一格（坑沿 2.0678）整整高 114.5 mm，
+   *   看上去像在凸台上叠了第二只。
+   * 【第 68 轮】用户要求「每格只能有一个盒子，像第一格那样；流程结束后第三格必须是空的」。
+   *   → 先把第二/第三格的深灰凸台挖平（#openCellSocket），三格同高；
+   *   → 第一格、第二格各摆一只常驻盒；第三格由 FLOW_BOX 在格位就位，被夹走后不再补回。
+   *
+   * 盒子几何直接克隆传送带上那对料块：工装149 盒体 + 工装140 盒盖，
+   * 保证与带面上看到的盒子一模一样，只是位置换成该格中心、底面贴槽底。
+   * 注意：必须在 #buildBelt() 之前克隆（之后原件会被 attach 到 BELT_CHIP_0 组里跟着动）。
+   */
+  #placeCassetteBox() {
+    // 【第 68 轮定案】用户要求：流程跑完后「盒子台上每个格位只留一个盒子，就像第一格一样」，
+    // 第三格那只必须随夹爪走到固定台。上一轮看到第三格「始终多一只」，根因是格子里
+    // GLB 自带的深灰定位凸台（见 #openCellSocket）被误当成盒子。
+    // 现在第二/第三格凸台已挖平，于是三格同构：
+    //   第一格 x=+0.3004 → 常驻盒（永不动）
+    //   第二格 x=+0.1107 → 常驻盒（永不动）
+    //   第三格 x=−0.0802 → 流程盒 FLOW_BOX（FlowAction 负责显示/夹走/复位）
+    const CELLS = [
+      { key: 'first',  x:  0.3004, z: -1.2356, cn: '盒子台·第一格盒子（常驻）' },
+      { key: 'second', x:  0.1107, z: -1.2356, cn: '盒子台·第二格盒子（常驻）' },
+    ];
+    const base = this.root.getObjectByName('工作台_工装03');    // 盒子台
+    const body = this.root.getObjectByName('工作台_工装149');   // 带面料块：盒体
+    const lid = this.root.getObjectByName('工作台_工装140');    // 带面料块：盒盖
+    if (!base || !body || !lid) { console.warn('[Twin] 盒子台空格：节点缺失'); return; }
+
+    this.root.updateMatrixWorld(true);
+    const baseTop = new THREE.Box3().setFromObject(base).max.y;
+    const bb = new THREE.Box3().setFromObject(body);
+    this.cassetteBox = [];        // 第三格：由 FLOW_BOX 承担（流程夹取/复位时显示）
+    this.cassetteBoxKeep = [];    // 第一、第二格：常驻，永不动
+
+    for (const cell of CELLS) {
+      // 【第 66 轮定案】盒底坐面 = 盒子「足迹范围内最高的那个面」，用 5×5 采样取 max：
+      //   · 凸台未开挖时第三格会取到凸台顶 2.1823；第 68 轮挖平后三格一致
+      //   · 第一/第二格：足迹压在格口框沿上（坑底 2.0558 更低）→ 2.0678
+      // 上一版用 Math.max(中心射线, 台面 bbox.max=2.1728) 兜底，第一格因此被抬到 2.1728，
+      // 盒底离真实台面 105 mm —— 悬空。改成取足迹 max 后，两格都真正落在支撑面上，
+      // 既不插进凸台，也不会浮在坑口上方。
+      // 【第 68 轮】坐面改取「格位中心竖直向下」的面 —— 三格开挖后都是平底浅坑，
+      // 中心射线拿到的就是真实承料底面（2.0558），三只盒子完全同高。
+      // 注意：Raycaster 不顾 visible=false，必须自己沿父链判断可见性，
+      //       否则会命中 GLB 里那些已合批的隐藏原件（工装142/143 的凸台顶），
+      //       把盒子又架到 2.1823 上去 —— 上一版第二格就是这么架空的。
+      const rc = new THREE.Raycaster();
+      rc.set(new THREE.Vector3(cell.x, baseTop + 0.2, cell.z), new THREE.Vector3(0, -1, 0));
+      const hit = rc.intersectObject(this.scene, true).find(o => {
+        if (!o.object.isMesh) return false;
+        let q = o.object, vis = true;
+        while (q) { if (!q.visible) { vis = false; break; } q = q.parent; }
+        if (!vis) return false;
+        return !/^补_盒台盒子/.test(o.object.name);   // 排除已摆好的兄弟盒子
+      });
+      const floorY = hit ? hit.point.y : baseTop;
+
+      const dx = cell.x - (bb.min.x + bb.max.x) / 2;   // 水平居中到格位
+      const dz = cell.z - (bb.min.z + bb.max.z) / 2;
+      const dy = floorY - bb.min.y;                    // 盒底贴槽底
+      const move = new THREE.Matrix4().makeTranslation(dx, dy, dz);
+      const bucket = this.cassetteBoxKeep;
+
+      for (const [src, tag] of [[body, '盒体'], [lid, '盒盖']]) {
+        // 【坑 1】直接 clone 原材质渲染不出来：源材质带 GLB 的贴图/顶点色设置，克隆后在这个
+        // 场景里被完全吃掉 → 改为按原色新建标准材质。
+        // 【坑 2】原色 #61666c 在场景强光下会被照到 (141,151,162)，与盒子台面板
+        // (147,155,165) 几乎同色，肉眼完全看不出盒子在格子里 → 颜色乘 0.78 压暗一档，
+        // 既保持"传送带上那种深灰盒子"的观感，又能在浅灰台面上看出轮廓。
+        const sm = src.material || {};
+        const mat = new THREE.MeshStandardMaterial({
+          color: sm.color ? sm.color.clone().multiplyScalar(0.78) : 0x4b4f54,
+          roughness: 0.62,
+          metalness: 0.15,
+        });
+        const m = new THREE.Mesh(src.geometry, mat);
+        m.name = '补_盒台盒子_' + cell.key + '_' + tag;
+        m.userData.cn = cell.cn + (tag === '盒盖' ? ' · 盖' : '');
+        m.matrixAutoUpdate = false;
+        m.matrix.copy(src.matrixWorld).premultiply(move);   // 世界矩阵 + 平移
+        m.castShadow = true;
+        m.receiveShadow = true;
+        this.scene.add(m);
+        this.meshes.push(m);                                // 进部件树，可点选 / 悬浮提示
+        bucket.push(m);
+      }
+
+      const nb = new THREE.Box3().setFromObject(bucket[bucket.length - 1]);
+      console.info('[Twin] 盒子台『' + (cell.key === 'first' ? '第一格' : '第二格') + '（常驻）』放盒子：中心 x=' +
+        cell.x.toFixed(4) + ' z=' + cell.z.toFixed(4) + '，槽底 y=' + floorY.toFixed(4) +
+        '，盒顶 y=' + nb.max.y.toFixed(4) + '；第三格由流程盒就位');
+    }
+  }
+
+  /* ---------- 芯片台上那三只「芯片」：不进合批，流程二才能单独吸走 ----------
+   * 芯片台（工作台_工装02）顶板 y 2.3899，板面 2×3 六个方形凸台，其中一排三只
+   * 88.3×7.2×88.3 的薄片就是芯片：工装75 / 76 / 77，顶面 2.3851（比凸台面低 4.8 mm，
+   * 正好嵌在浅坑里）。用户视角从台后看，世界 x 越大越靠左 ——
+   * 所以「从左往右第三个 / 最右边」= 世界 x 最小的 **工装75**（x −0.0782）。
+   *
+   * 它们默认会被 #buildBatches 合进 BATCH_*（visible=false），合批后就没法单独移动了。
+   * 这里在合批之前打 noBatch 标记，让三只芯片保持独立 mesh：
+   *   · 76 / 77 原地不动，只是保持可见；
+   *   · 75 由流程二（FlowAction#takeChip）挂到自己身上搬走，复位时按保存的矩阵放回。
+   */
+  #markStageChips() {
+    this.stageChips = [];
+    this.stageChip = null;
+    for (const n of ['工作台_工装75', '工作台_工装76', '工作台_工装77']) {
+      const o = this.root.getObjectByName(n) || this.scene.getObjectByName(n);
+      if (!o) { console.warn('[Twin] 芯片件缺失：', n); continue; }
+      o.userData.noBatch = true;    // 不参与合批
+      o.visible = true;             // 不合批就不会被藏起来
+      if (!o.castShadow) { o.castShadow = true; o.receiveShadow = true; }
+      this.stageChips.push(o);
+      if (n === '工作台_工装75') {
+        this.stageChip = o;
+        // 原始局部矩阵（复位用）：工装75 是 scene 的直接子节点，几何烘在局部坐标里，
+        // 所以「回到原位」只能靠这份矩阵，不能靠 position.set。
+        this.stageChipHome = o.matrix.clone();
+      }
+      if (!this.meshes.includes(o)) this.meshes.push(o);
+    }
+    if (this.stageChip) {
+      const bb = new THREE.Box3().setFromObject(this.stageChip);
+      console.info('[Twin] 芯片（工装75）就位吸附面 y=' + bb.max.y.toFixed(4) +
+        '，中心 ' + bb.getCenter(new THREE.Vector3()).toArray().map(v => v.toFixed(3)).join(', '));
+    }
+  }
+
+  /* ---------- 井升推料台里的散热器（工装10） ----------
+   * 流程四由「推料气缸」（flowaction #buildAirCyl 新建）沿 +z 水平推出推料槽，
+   * 越过块前脸后落 18.4 mm 到传送带，再送去校准斜台 / 盖子台。
+   * 它是 88.3×57.3×88.3 的带翅片方块，静止时坐在 工装05 两条侧轨上
+   * （实测 x 0.8631~0.9514 / y 2.0272~2.0845 / z −0.2095~−0.1212，轨顶 = 件底 2.0272）。
+   * 件前后 ±z 完全贯通（推料槽），±x 在 70 mm 处是槽壁 —— 水平推出是唯一可行路径；
+   * 件上方 2.1155 是盖板、下方 2.0272 是侧轨，滚/推都不会碰。
+   * 必须在 #buildBatches() 之前打 noBatch，否则合批后再也没法单独搬它。
+   */
+  #markHeatsink() {
+    this.heatSink = null;
+    const o = this.root.getObjectByName('工作台_工装10') || this.scene.getObjectByName('工作台_工装10');
+    if (!o) { console.warn('[Twin] 散热器（工装10）缺失'); return; }
+    o.userData.noBatch = true;
+    o.visible = true;
+    if (!o.castShadow) { o.castShadow = true; o.receiveShadow = true; }
+    this.heatSink = o;
+    // 原始局部矩阵（复位用）：与工装75 同一套处理 —— 几何烘在局部坐标里
+    this.heatSinkHome = o.matrix.clone();
+    if (!this.meshes.includes(o)) this.meshes.push(o);
+    const bb = new THREE.Box3().setFromObject(o);
+    console.info('[Twin] 散热器（工装10）就位：中心 ' +
+      bb.getCenter(new THREE.Vector3()).toArray().map(v => v.toFixed(3)).join(', ') +
+      '，y ' + bb.min.y.toFixed(4) + '~' + bb.max.y.toFixed(4));
+  }
+
+  /* ---------- 传送带：挑出带面上的料块 ---------- */
+  #markBelt() {
+    // 传送带默认停止：没有面板指令就不动（统一由流程控制面板启停）
+    this.belt = { groups: [], t: 0, zStart: BELT.zStart, zEnd: BELT.zEnd, speed: BELT.speed, paused: true };
+    const src = [];
+    for (const n of BELT.chips) {
+      const o = this.root.getObjectByName(n);
+      if (!o) { console.warn('[Twin] 传送带料块缺失：', n); continue; }
+      o.userData.beltChip = true;
+      o.visible = true;                 // 不参与合批 → 保持可见
+      src.push(o);
+    }
+    this.belt.src = src;
+  }
+
+  /* ---------- 传送带：复制料块并循环输送 ---------- */
+  #buildBelt() {
+    const src = this.belt && this.belt.src;
+    if (!src || !src.length) return;
+
+    this.root.updateMatrixWorld(true);
+    const parent = src[0].parent || this.root;
+    const invPar = parent.matrixWorld.clone().invert();
+
+    // 原件相对父级的变换（合批前的位置），克隆件照此摆放
+    const local = src.map(m => invPar.clone().multiply(m.matrixWorld));
+    // 料块几何是“烘在局部坐标里”的（节点矩阵可能为单位阵），
+    // 所以基准位置要用世界包围盒中心换算回父级坐标，不能只看矩阵平移量。
+    const box = new THREE.Box3().setFromObject(src[0]);
+    const centerLocal = box.getCenter(new THREE.Vector3()).applyMatrix4(invPar);
+    const baseZ = centerLocal.z;
+    this.belt.baseZ = baseZ;
+    const travel = this.belt.zEnd - this.belt.zStart;
+
+    const groups = [];
+    for (let i = 0; i < BELT.count; i++) {
+      const g = new THREE.Group();
+      g.name = 'BELT_CHIP_' + i;
+      parent.add(g);
+
+      if (i === 0) {
+        // 第一块直接沿用模型里的原件（attach 保持世界位置不变）
+        src.forEach(m => g.attach(m));
+      } else {
+        local.forEach((mx, k) => {
+          const m = new THREE.Mesh(src[k].geometry, src[k].material);
+          m.name = src[k].name + '_clone' + i;
+          m.matrixAutoUpdate = false;
+          m.matrix.copy(mx);
+          m.castShadow = false;
+          m.receiveShadow = false;
+          m.userData.beltChip = true;
+          g.add(m);
+        });
+      }
+      groups.push({ g, phase: i / BELT.count });
+    }
+    this.belt.groups = groups;
+    this.belt.travel = travel;
+    this.#updateBelt(0);
+  }
+
+  /* ---------- 传送带：每帧推进（输送速度恒定，与机械臂动作互不影响） ---------- */
+  #updateBelt(dt) {
+    const B = this.belt;
+    if (!B || !B.groups.length || B.paused) return;
+    B.t += dt || 0;
+    const travel = B.travel || (B.zEnd - B.zStart);
+    const offset0 = B.zStart - B.baseZ;
+    for (const c of B.groups) {
+      const s = ((B.t * B.speed / travel) + c.phase) % 1;
+      c.g.position.z = offset0 + s * travel;
+    }
+  }
+
+  /* ---------- 合并批次（渲染优化，不影响拾取） ---------- */
+  /**
+   * 修正 rig 层级：这套 GLB 里 RIG_J1 名下**一个网格都没有**，
+   * 回转座（机械臂_大臂02 —— 底座上带两侧颊板的那个 yoke）被绑在 RIG_J2 下，
+   * 于是大臂一俯仰，回转座就跟着倾倒、从固定的底座上掀起来（像断了一节）。
+   * 这里把回转座、以及完全落在它包围盒内的小件（轴盖、螺钉）改挂到 RIG_J1，
+   * 让它只跟随 J1 回转；大臂本体（机械臂_大臂01）仍留在 J2。
+   */
+  #regroupColumn() {
+    const j1 = this.root.getObjectByName('RIG_J1');
+    const j2 = this.root.getObjectByName('RIG_J2');
+    const yoke = this.root.getObjectByName('机械臂_大臂02');
+    if (!j1 || !j2 || !yoke || yoke.parent === j1) return;
+
+    this.root.updateMatrixWorld(true);
+    // 世界坐标下取回转座包围盒，外扩 2 cm 作容差
+    const box = new THREE.Box3().setFromObject(yoke).expandByScalar(0.02);
+    const move = [yoke];
+    for (const c of j2.children.slice()) {
+      if (!c.isMesh || c === yoke) continue;
+      if (c.name === '机械臂_大臂01') continue;          // 大臂本体必须跟 J2
+      const bb = new THREE.Box3().setFromObject(c);
+      if (!bb.isEmpty() && box.containsBox(bb)) move.push(c);
+    }
+    for (const m of move) j1.attach(m);                  // attach：保持世界位姿不变
+    this.columnParts = move.map(m => m.name);
+    console.info('[Twin] 回转座改挂 RIG_J1：', this.columnParts.join(', '));
+  }
+
+  /* ---------- 机械臂外形：按 ABB IRB 1200-5/0.9 实机三视图重建 ---------- */
+  /**
+   * 第 37 轮曾按「大致印象」做过一版，第 96 轮用户对着实机照片指出模样不对
+   * （肩部像花瓶、大臂是圆头扁板、肘部支出一个大圆桶、腕部与小臂错开 42 mm），
+   * 于是按实体铭牌型号 **IRB 1200-5/0.9**（臂展 0.9 m / 负载 5 kg / 本体 54 kg）
+   * 的三视图重做，几何全部在 js/irb1200.js 里参数化生成：
+   *
+   *   · 底座：方底板（四角地脚螺栓沉孔）→ 圆筒（中部一道分型槽）→ 顶部唇口；
+   *   · 回转座：带竖直分型面的铸件，Z 向鼓起成髋、X 向收窄，顶部一圈轴承座；
+   *   · 大臂：轴头两侧 Ø0.285 圆形端盖（12 颗内六角螺栓 + 中央凸台，实机最抢眼
+   *     的特征），方箱梁 + 肘头，外侧贴红色标识带；
+   *   · 小臂：叉形（两块圆盘端盖抱住肘头）+ 过渡铸件 + 细长梁，梁中心线在腕部
+   *     抬升 42.4 mm（骨架给定的偏置）；
+   *   · 腕部：J4 回转筒 + J5 双颊叉 + 法兰盘；黑色波纹管沿腰侧→大臂→小臂走线。
+   *
+   * 每个零件挂在对应的 RIG_Jn 局部坐标里，**骨架、关节角、动画、标注锚点全不动**；
+   * 原始手臂网格只隐藏、不删除（悬停读数、部件树仍按原名可查），也不参与合批。
+   *
+   * 关节链（GLB 原始尺寸，m）：J1→J2 = 0.402，J2→J3 = 0.448，
+   * J3→腕心 = 0.451，腕心→法兰 = 0.083 —— 新外形的关节中心全部压在这些点上。
+   * 外形自检：node tools/qa/check_irb1200.js
+   */
+  #buildArm() {
+    const ref = this.root.getObjectByName('机械臂_大臂01') || this.root.getObjectByName('工作台_工装04');
+    if (!ref) return;
+    const white = ref.material;
+
+    const mk = (name, tint, rough, metal) => {
+      const m = white.clone();
+      m.name = name;
+      if (m.color) m.color = m.color.clone().multiplyScalar(tint);
+      if ('roughness' in m) m.roughness = rough;
+      if ('metalness' in m) m.metalness = metal;
+      if (m.emissive) m.emissive = new THREE.Color(0x000000);
+      return m;
+    };
+    // 主白件保持原材质（用户要求保留原始颜色），灰件略深，深色件做螺栓/密封圈
+    const mats = {
+      white: white,
+      grey: mk('IRB1200_灰', 0.92, 0.55, 0.05),
+      dark: mk('IRB1200_深', 0.26, 0.7, 0.2),
+    };
+
+    // 隐藏原始手臂（含关节件），并从拾取/合批列表里摘掉
+    const OLD = /^(机械臂_|关节_肘圆柱|工作台_工装04$)/;
+    const drop = new Set();
+    this.root.traverse(o => {
+      if (!o.isMesh) return;
+      if (!OLD.test(o.name || '')) return;
+      o.visible = false;
+      o.castShadow = false;
+      drop.add(o);
+    });
+    this.meshes = this.meshes.filter(m => !drop.has(m));
+
+    // 第 99 轮：优先用用户提供的 STL 外形（models/abb_arm.glb）；没加载上才回退程序化 IRB1200
+    const parts = this.armScene
+      ? buildAbbArm(this.root, mats, this.armScene)
+      : buildIRB1200(this.root, mats);
+    for (const m of parts) {
+      m.userData.matOriginal = m.material;
+      m.userData.emissiveOriginal = m.material.emissive ? m.material.emissive.clone() : null;
+      this.meshes.push(m);
+    }
+    this.armParts = parts.map(m => m.name);
+    this.armHidden = [...drop].map(m => m.name);
+    console.info('[Twin] IRB1200 外形重建：新建', parts.length, '件，隐藏原手臂', drop.size, '件');
+  }
+
+  #buildBatches() {
+    // 被动画直接驱动的节点（轨道目标），它们自身不能合并
+    const driven = new Set();
+    for (const clip of (this.animations || [])) {
+      for (const tr of clip.tracks) {
+        const nm = tr.name.split('.')[0];
+        if (nm) driven.add(nm);
+      }
+    }
+    // 找到某个 mesh 最近的“刚性组”：被驱动的最近祖先，或 STATIC
+    const groupOf = m => {
+      let p = m;
+      while (p) {
+        if (p.name && driven.has(p.name)) return p;      // 该件随此节点整体运动
+        p = p.parent;
+      }
+      return null;                                       // 完全静态
+    };
+
+    const buckets = new Map();
+    for (const m of this.meshes) {
+      if (!m.isMesh || !m.geometry || !m.material) continue;
+      if (m.userData.beltChip) continue;                  // 带面料块单独动，不参与合批
+      if (m.userData.noBatch) continue;                   // 手臂新外形：保留投影/单独拾取，不进合批
+      const g = groupOf(m);
+      const key = (g ? g.uuid : 'STATIC') + '|' + m.material.uuid;
+      if (!buckets.has(key)) buckets.set(key, { node: g, list: [] });
+      buckets.get(key).list.push(m);
+    }
+
+    this.batches = [];
+    let mergedCount = 0;
+    for (const [, { node, list }] of buckets) {
+      if (list.length < 2) continue;
+      const anyNonIndexed = list.some(m => !m.geometry.index);
+      const inv = node ? node.matrixWorld.clone().invert() : null;
+      const geos = [];
+      for (const m of list) {
+        let g = m.geometry.clone();
+        for (const name of Object.keys(g.attributes)) {
+          if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
+        }
+        if (!g.attributes.normal) g.computeVertexNormals();
+        if (anyNonIndexed && g.index) g = g.toNonIndexed();
+        // 烘进“相对刚性组”的坐标：组内变换相同，因此可安全合并
+        g.applyMatrix4(inv ? inv.clone().multiply(m.matrixWorld) : m.matrixWorld);
+        geos.push(g);
+      }
+      let merged = null;
+      try { merged = mergeGeometries(geos, false); } catch (e) { merged = null; }
+      geos.forEach(g => g.dispose());
+      if (!merged) continue;
+
+      const mesh = new THREE.Mesh(merged, list[0].material);
+      mesh.name = 'BATCH_' + ((list[0].material && list[0].material.name) || 'mat');
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      mesh.frustumCulled = false;
+      mesh.userData.isBatch = true;
+      if (node) { mesh.matrixAutoUpdate = false; node.add(mesh); }
+      else this.scene.add(mesh);
+      this.batches.push(mesh);
+
+      list.forEach(m => { m.visible = false; m.castShadow = false; m.receiveShadow = false; });
+      mergedCount += list.length;
+    }
+    this.batchStats = { merged: mergedCount, batches: this.batches.length };
+  }
+
+  /* ---------- 机械臂标注：建 DOM ---------- */
+  #buildLabels() {
+    if (!this.labelLayer) return;
+    this.labelLayer.innerHTML = '';
+    this.labels = [];
+
+    for (const spec of ARM_LABELS) {
+      // 第 105 轮：末端放置台整台换成 STL 重建件后挂在 this.scene 下（不在 root 里），
+      // 所以查不到时再往 scene 找一遍 —— 与 #dropParts 同一套兜底口径。
+      const mesh = (this.root && this.root.getObjectByName(spec.node))
+        || (this.scene && this.scene.getObjectByName(spec.node));
+      if (!mesh || !mesh.geometry) {
+        console.warn('[Twin] 标注目标缺失：', spec.node);
+        continue;
+      }
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+
+      // renameCn（第 88 轮）：用户点名的件，除了挂气泡标签，还把显示名一并改掉 ——
+      // 部件树 / 悬停读数 / 信息卡标题都读 userData.cn（见 app.js:207/233/278）。
+      // 只对显式标注的条目生效，不批量改其它 37 条标签，避免牵连。
+      if (spec.renameCn) mesh.userData.cn = spec.text;
+
+      const el = document.createElement('div');
+      el.className = 'lb';
+      if (spec.tag) el.dataset.tag = spec.tag;   // 工艺流程联动：按 tag 高亮当前工位
+      el.innerHTML = `<span>${spec.text}</span>${spec.tag ? `<em>${spec.tag}</em>` : ''}`;
+      const stem = document.createElement('i');
+      stem.className = 'lb-stem';
+      const dot = document.createElement('i');
+      dot.className = 'lb-dot';
+      this.labelLayer.append(el, stem, dot);
+
+      this.labels.push({ spec, mesh, bb: mesh.geometry.boundingBox, el, stem, dot, w: 0, h: 0 });
+    }
+
+    // 量一次尺寸（字体已就绪，之后不再触发布局计算）
+    for (const L of this.labels) {
+      L.w = L.el.offsetWidth;
+      L.h = L.el.offsetHeight;
+    }
+    this.labelsVisible ? (this.labelLayer.style.display = '') : (this.labelLayer.style.display = 'none');
+  }
+
+  /* ---------- 机械臂标注：每帧投影 ---------- */
+  #updateLabels() {
+    if (!this.labels || !this.labels.length || !this.labelsVisible) return;
+    const W = this.stage.clientWidth;
+    const H = this.stage.clientHeight;
+    if (!W || !H) return;
+
+    const v = new THREE.Vector3();
+    const GAP = 13;
+
+    /* --- 第一遍：算出每个部件的屏幕包围盒、锚点，并合并出整条臂的屏幕范围 --- */
+    const arm = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
+    const items = [];
+
+    for (const L of this.labels) {
+      const bb = L.bb;
+      // 「末端夹爪」标签跟随夹爪本体：静止态夹爪收起时标签也一并隐藏（第 45 轮）
+      if (L.spec.hideWhen === 'grip' && !(this.flowAction && this.flowAction.gripMounted)) {
+        L.el.style.display = 'none';
+        L.stem.style.display = 'none';
+        L.dot.style.display = 'none';
+        L.hidden = true;
+        continue;
+      }
+      const mw = L.mesh.matrixWorld;
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, visible = true;
+
+      for (let i = 0; i < 8; i++) {
+        v.set(
+          (i & 1) ? bb.max.x : bb.min.x,
+          (i & 2) ? bb.max.y : bb.min.y,
+          (i & 4) ? bb.max.z : bb.min.z
+        ).applyMatrix4(mw).project(this.camera);
+        if (v.z > 1) { visible = false; break; }        // 跑到相机后面
+        const sx = (v.x * 0.5 + 0.5) * W;
+        const sy = (-v.y * 0.5 + 0.5) * H;
+        if (sx < x0) x0 = sx;
+        if (sx > x1) x1 = sx;
+        if (sy < y0) y0 = sy;
+        if (sy > y1) y1 = sy;
+      }
+
+      // 整块投影明显在视口外就整个藏掉
+      if (!visible || x1 < -260 || x0 > W + 260 || y1 < -260 || y0 > H + 260) {
+        L.el.style.display = 'none';
+        L.stem.style.display = 'none';
+        L.dot.style.display = 'none';
+        L.hidden = true;
+        continue;
+      }
+
+      // 锚点：包围盒里的相对位置（长条件取中段，短条件取顶部）
+      const t = L.spec.at || [0.5, 1, 0.5];
+      v.set(
+        bb.min.x + (bb.max.x - bb.min.x) * t[0],
+        bb.min.y + (bb.max.y - bb.min.y) * t[1],
+        bb.min.z + (bb.max.z - bb.min.z) * t[2]
+      ).applyMatrix4(mw).project(this.camera);
+      const ax = (v.x * 0.5 + 0.5) * W;
+      const ay = (-v.y * 0.5 + 0.5) * H;
+
+      /* 【第 141 轮】被视觉识别投影面板压住的标签一并藏掉 —— 面板取景窗在 DOM 上是透明的，
+       * 标签（在 canvas 之上、面板之下）飘进那块矩形会盖住摄像头画面。 */
+      if (this.visionPanel && this.visionPanel.covers(ax, ay)) {
+        L.el.style.display = 'none';
+        L.stem.style.display = 'none';
+        L.dot.style.display = 'none';
+        L.hidden = true;
+        continue;
+      }
+
+      if (ax < -40 || ax > W + 40 || ay < -40 || ay > H + 40) {
+        L.el.style.display = 'none';
+        L.stem.style.display = 'none';
+        L.dot.style.display = 'none';
+        L.hidden = true;
+        continue;
+      }
+
+      // 传送带这类大件不能并入“整条臂”的范围，否则退让排布会被推到很远
+      if (!L.spec.overOwn) {
+        arm.x0 = Math.min(arm.x0, x0); arm.x1 = Math.max(arm.x1, x1);
+        arm.y0 = Math.min(arm.y0, y0); arm.y1 = Math.max(arm.y1, y1);
+      }
+      items.push({ L, ax, ay, px0: x0, px1: x1, py0: y0, py1: y1, id: items.length });
+    }
+    if (!items.length) return;
+    this._armBox = arm;
+
+    /* --- 第二遍：落位。优先部件正上方；挡到别的部件时贴近本件左右侧 ---
+       避让只针对“每个部件自己的轮廓”，不用整条臂的外包框，
+       否则标签会被整体推到臂外侧，引导线互相交叉。 */
+    const placed = [];
+    const parts = items.map(it => ({ x0: it.px0 - 3, x1: it.px1 + 3, y0: it.py0 - 3, y1: it.py1 + 3 }));
+    const hitRect = (r, list) => list.find(p => r.x0 < p.x1 && r.x1 > p.x0 && r.y0 < p.y1 && r.y1 > p.y0);
+
+    // 舞台上固定的 UI 浮层（左上角数据、底部工具栏、部件信息卡）：标签不要压上去
+    const reserved = [];
+    {
+      const sr = this.stage.getBoundingClientRect();
+      for (const sel of ['.hud', '.toolbar', '#card-info', '#vision-panel']) {
+        const el = this.stage.querySelector(sel);
+        if (!el || !el.offsetParent) continue;
+        const r = el.getBoundingClientRect();
+        if (!r.width || !r.height) continue;
+        reserved.push({
+          x0: r.left - sr.left - 6, x1: r.left - sr.left + r.width + 6,
+          y0: r.top - sr.top - 6, y1: r.top - sr.top + r.height + 6,
+        });
+      }
+    }
+
+    // 引导线是否横穿别的部件（穿过夹爪/大臂会让人看不出指的是哪一段）
+    const segCross = (x0, y0, x1, y1, own) => {
+      for (let i = 0; i < parts.length; i++) {
+        if (parts[i] === own) continue;
+        const p = parts[i];
+        for (let t = 0.12; t <= 0.9; t += 0.078) {
+          const px = x0 + (x1 - x0) * t, py = y0 + (y1 - y0) * t;
+          if (px > p.x0 && px < p.x1 && py > p.y0 && py < p.y1) return true;
+        }
+      }
+      return false;
+    };
+
+    // 从上到下依次落位：靠上的部件先占正上方空间，减少互相挤压
+    const order = items.slice().sort((a, b) => a.ay - b.ay);
+
+    for (const it of order) {
+      const { L, ax, ay, px0, px1, py0 } = it;
+      const own = parts[it.id];
+      const w = L.w, h = L.h;
+      // extraGap（第 54 轮）：被标的小件本身只有几十像素宽（例如放置台腹下的吸盘），
+      // 标签按默认 13 px 贴上去会把圆盘整个盖住；这类件抬高一点，圆点才露得出来。
+      const Gy = GAP + (L.spec.extraGap || 0);
+      const CAND = [];
+      const put = (x, y) => CAND.push([x, y]);
+
+      // overOwn 的大件（传送带）优先放到自身轮廓的外沿正上方，免得压住自己
+      if (L.spec.overOwn) {
+        put(ax, py0 - GAP);                       // 轮廓顶边外
+        put(ax, py0 - GAP - 26);
+        put(ax, ay - Gy);
+      } else {
+        put(ax, ay - Gy);                         // 1) 锚点正上方
+        put(ax, py0 - GAP);                       // 2) 本件轮廓正上方
+      }
+      for (const k of [1, 2]) {                 // 3) 正上方左右微错
+        put(ax - (w / 2 + 16) * k, ay - Gy);
+        put(ax + (w / 2 + 16) * k, ay - Gy);
+      }
+      for (const dy of [0, -26, 26, -52, 52]) { // 4) 紧贴本件左右两侧，引导线最短
+        put(px0 - w / 2 - 12, ay + h / 2 - 2 + dy);
+        put(px1 + w / 2 + 12, ay + h / 2 - 2 + dy);
+      }
+      for (const k of [1, 2, 3]) put(ax, ay - Gy - 34 * k);   // 5) 兜底：正上方往上摞
+
+      let left = ax, top = ay - Gy, best = null;
+      for (const [cx, cy] of CAND) {
+        const l = Math.min(Math.max(cx, w / 2 + 6), W - w / 2 - 6);
+        if (Math.abs(l - cx) > 40) continue;              // 被视口挤太狠，这一侧放不下
+        const r = { x0: l - w / 2, x1: l + w / 2, y0: cy - h, y1: cy };
+        if (r.x0 < 4 || r.y0 < 4 || r.y1 > H - 4) continue;
+        if (hitRect(r, placed) || hitRect(r, reserved)) continue;
+        // ignoreParts（第 54 轮）：小件被大件整个包住时（放置台腹下的吸盘），
+        // 「不许压住任何部件轮廓」「引导线不许穿部件」这两条会把所有候选位否决掉，
+        // 最后被甩到整条臂外侧。这类件只在"紧贴自己的锚点"处标得清，故整体豁免。
+        if (!L.spec.overOwn && !L.spec.ignoreParts && hitRect(r, parts)) continue;   // 传送带这种“本来就在本体上方”的除外
+        if (!L.spec.ignoreParts && segCross(ax, ay, l, cy, own)) continue;        // 引导线别横穿别的部件
+        left = l; top = cy; best = r; break;
+      }
+      // 视口太挤（例如整机远景）：退到整条臂的外侧，竖着摞，别压住本体
+      if (!best) {
+        const armCX = (arm.x0 + arm.x1) / 2;
+        const sides = (ax < armCX) ? [-1, 1] : [1, -1];
+        for (const sgn of sides) {
+          const cx = sgn < 0 ? (arm.x0 - 14 - w / 2) : (arm.x1 + 14 + w / 2);
+          const l = Math.min(Math.max(cx, w / 2 + 6), W - w / 2 - 6);
+          for (let k = 0; k <= 7; k++) {
+            for (const dir of (k === 0 ? [0] : [1, -1])) {
+              const cy = ay + h / 2 - 2 + dir * k * (h + 7);
+              const r = { x0: l - w / 2, x1: l + w / 2, y0: cy - h, y1: cy };
+              if (r.x0 < 4 || r.y0 < 4 || r.y1 > H - 4) continue;
+              if (hitRect(r, placed) || hitRect(r, reserved)) continue;
+              left = l; top = cy; best = r; break;
+            }
+            if (best) break;
+          }
+          if (best) break;
+        }
+      }
+      if (!best) {                                        // 最后兜底：只避标签，别再叠字
+        for (const [cx, cy] of CAND) {
+          const l = Math.min(Math.max(cx, w / 2 + 6), W - w / 2 - 6);
+          if (Math.abs(l - cx) > 70) continue;
+          const r = { x0: l - w / 2, x1: l + w / 2, y0: cy - h, y1: cy };
+          if (r.x0 < 4 || r.y0 < 4 || r.y1 > H - 4) continue;
+          if (hitRect(r, placed)) continue;
+          left = l; top = cy; best = r; break;
+        }
+      }
+      if (!best) best = { x0: left - w / 2, x1: left + w / 2, y0: top - h, y1: top };
+      placed.push(best);
+
+      L.el.style.display = '';
+      L.stem.style.display = '';
+      L.dot.style.display = '';
+      L.el.style.left = left.toFixed(1) + 'px';
+      L.el.style.top = top.toFixed(1) + 'px';
+      L.dot.style.left = ax.toFixed(1) + 'px';
+      L.dot.style.top = ay.toFixed(1) + 'px';
+
+      // 引导线：锚点 → 标签底边中点（可倾斜）
+      const dx = left - ax, dy = top - ay;
+      const len = Math.hypot(dx, dy);
+      L.stem.style.left = ax.toFixed(1) + 'px';
+      L.stem.style.top = ay.toFixed(1) + 'px';
+      L.stem.style.height = Math.max(len - 2, 0).toFixed(1) + 'px';
+      L.stem.style.transform = `rotate(${Math.atan2(-dx, dy).toFixed(4)}rad)`;
+      L.hidden = false;
+    }
+  }
+
+  /* ---------- 标注开关 ---------- */
+  toggleLabels(on) {
+    this.labelsVisible = (on === undefined) ? !this.labelsVisible : !!on;
+    if (this.labelLayer) this.labelLayer.style.display = this.labelsVisible ? '' : 'none';
+    return this.labelsVisible;
+  }
+
+  /* ---------- 硬件能力判定（决定加载高模还是低模） ---------- */
+  hardwareTier() {
+    try {
+      const gl = this.renderer.getContext();
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      const name = (dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) || '';
+      this.gpuName = name;
+      const weak = /intel|swiftshader|software|basic render|llvmpipe|mali|adreno|powervr/i.test(name);
+      return weak ? 'low' : 'high';
+    } catch (e) {
+      return 'low';
+    }
+  }
+
+  /* ---------- 视角 ---------- */
+
+  /** 取景对象：**工作台全体**的紧包围盒（第 129 轮）。
+   *  以前 resetView 用的是 root 的整体包围盒，竖直方向被机械臂（顶到 3.98）撑高，
+   *  相机远近又只按「体对角线 × 0.94」粗估 —— 窗口一窄工作台就被裁掉、还偏到右半边。
+   *  这里只取 `工作台_*` 这些台体/工装件（机械臂站在台面上，天然被包住）。 */
+  #frameBox() {
+    const box = new THREE.Box3();
+    const tmp = new THREE.Box3();
+    this.root.traverse(o => {
+      if (!o.isMesh || !o.geometry || !o.visible) return;
+      if (!/^工作台/.test(o.name || '')) return;
+      box.union(tmp.setFromObject(o));
+    });
+    if (box.isEmpty()) box.setFromObject(this.root);
+    return box;
+  }
+
+  /** 机械臂最高点（世界 y）—— 第 132 轮新增。
+   *  小臂改成水平之后臂顶仍在 3.9 左右（大臂 0.45 + 肘头 + 腕部块），比工作台台面高出一截；
+   *  取景盒若只按台体算，画面顶部仍可能把肘/腕切掉。这里只取一个高度，水平中心仍以台体为准。 */
+  #armTopY() {
+    const fa = this.flowAction;
+    if (!fa || !fa.rigs) return -Infinity;
+    const box = new THREE.Box3();
+    for (const k of ['J1', 'J2', 'J3', 'J4', 'J5', 'J6']) {
+      const o = fa.rigs[k];
+      if (o) box.expandByObject(o);
+    }
+    return box.isEmpty() ? -Infinity : box.max.y;
+  }
+
+  /** 把工作台摆到画面正中、整台装下（第 129 轮）：
+   *  ① 目标点 = 工作台包围盒中心 → 台体在画面里居中（不再偏右、不再半边出框）；
+   *  ② 远近用二分求「8 个角点刚好落进 90% 画幅」的距离 —— 长宽比一变它自己跟着变，
+   *     所以 16:9 的桌面窗口和竖屏窄窗口都能看到工作台全身。
+   *  第 132 轮：机械臂顶（肘头 3.68 + 腕部块）比台体高，取景点里补 4 个「臂顶」角点（只往上加约束，
+   *  目标点不动）—— 台体仍在画面中部，臂顶也不会被切出画外。 */
+  resetView() {
+    if (!this.root) return;
+    const box = this.#frameBox();
+    const c = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    const diag = size.length();
+    const dir = new THREE.Vector3(0.54, 0.42, 0.68).normalize();   // 保持原来的 3/4 方位，只调距离
+    const pts = [];
+    for (let i = 0; i < 8; i++) {
+      pts.push(new THREE.Vector3(
+        c.x + (i & 1 ? size.x / 2 : -size.x / 2),
+        c.y + (i & 2 ? size.y / 2 : -size.y / 2),
+        c.z + (i & 4 ? size.z / 2 : -size.z / 2),
+      ));
+    }
+    const topY = this.#armTopY();
+    if (topY > c.y + size.y / 2) {
+      for (let i = 0; i < 4; i++) {
+        pts.push(new THREE.Vector3(
+          c.x + (i & 1 ? size.x / 2 : -size.x / 2),
+          topY + 0.03,
+          c.z + (i & 2 ? size.z / 2 : -size.z / 2),
+        ));
+      }
+    }
+    const cam = this.camera;
+    const v = new THREE.Vector3();
+    const MARGIN = 0.90;                       // 四边各留 5% 余量
+    const spread = (dist) => {                 // 该距离下 8 个角点最大的归一化偏移（1 = 贴边）
+      cam.position.copy(c).addScaledVector(dir, dist);
+      cam.lookAt(c);
+      cam.updateMatrixWorld(true);
+      let m = 0;
+      for (const p of pts) {
+        v.copy(p).project(cam);
+        m = Math.max(m, Math.abs(v.x), Math.abs(v.y));
+      }
+      return m;
+    };
+    let lo = diag * 0.2, hi = diag * 12;       // spread 随距离单调下降 → 二分即可
+    for (let i = 0; i < 30; i++) {
+      const mid = (lo + hi) / 2;
+      if (spread(mid) > MARGIN) lo = mid; else hi = mid;
+    }
+    cam.position.copy(c).addScaledVector(dir, hi);
+    cam.lookAt(c);
+    this.controls.target.copy(c);
+    cam.near = Math.max(diag / 400, 0.05); cam.far = diag * 12;
+    cam.updateProjectionMatrix();
+    this.controls.update();
+    /* 第 128/129 轮：重置视角**只动相机**，不该顺手把机械臂转一圈。
+     * 第 131 轮补充：这里只按「标准机位」把待机朝向对齐一次（snapIdle）——
+     * 标准机位是常量（方位由 bench 包围盒与默认方向决定），所以这个角在同一个窗口尺寸下
+     * 永远是同一个值，不会因为用户拖过视角而变化；拖视角的过程中**不会**再触发。
+     * 这样「打开 → 取景 → 臂对准」是同一个原子动作，第一眼必然对得上。
+     * `_autoFrame` 交给窗口 resize 用：从此窗口怎么变都重新取景，直到用户自己拖视角。 */
+    this._autoFrame = true;
+    this.snapIdle();
+  }
+
+  focusOn(mesh) {
+    const box = new THREE.Box3().setFromObject(mesh);
+    this.controls.target.lerp(box.getCenter(new THREE.Vector3()), 0.85);
+  }
+
+  /* ---------- 选择与高亮 ---------- */
+  select(mesh) {
+    if (!mesh) return this.clearSelection();
+    if (this.selected === mesh) { this.onSelect && this.onSelect(mesh); return; }
+    this.clearSelection();
+
+    // 程序化生成的网格（HMI 面板等）没有走批处理流程，没有 matOriginal，不能换材质
+    if (!mesh.userData.matOriginal) {
+      this.selected = mesh;
+      this.onSelect && this.onSelect(mesh);
+      return;
+    }
+    const mat = mesh.userData.matOriginal.clone();
+    if (mat.emissive) {
+      mat.emissive = new THREE.Color(0x22d3ee);
+      mat.emissiveIntensity = 0.85;
+    }
+    if ('color' in mat) mat.color = mat.color.clone().lerp(new THREE.Color(0x22d3ee), 0.18);
+    mesh.material = mat;
+    mesh.userData.matHighlight = mat;
+    this.selected = mesh;
+    if (mesh.visible) { if (this.selBox) this.selBox.visible = false; }
+    else this.#showSelectBox(mesh);
+    this.onSelect && this.onSelect(mesh);
+  }
+
+  clearSelection() {
+    if (this.selBox) this.selBox.visible = false;
+    if (this.selected) {
+      if (this.selected.userData.matOriginal) {
+        this.selected.material = this.selected.userData.matOriginal;
+        this.selected.userData.matHighlight = null;
+      }
+      this.selected = null;
+      this.onSelect && this.onSelect(null);
+    }
+  }
+
+  /* 被合并批次的部件不可见，用青色包围盒标出位置，保证点击后有可视反馈 */
+  #showSelectBox(mesh) {
+    const box = new THREE.Box3().setFromObject(mesh);
+    if (!this.selBox) {
+      const b = new THREE.Box3Helper(box, 0x22d3ee);
+      b.material.depthTest = false;
+      b.material.transparent = true;
+      b.material.opacity = 0.95;
+      b.renderOrder = 999;
+      this.selBox = b;
+      this.scene.add(b);
+    }
+    this.selBox.box.copy(box);
+    this.selBox.visible = true;
+  }
+
+  /* ---------- 工具栏 ---------- */
+  toggleWireframe() {
+    this.wireMode = !this.wireMode;
+    this.meshes.forEach(m => {
+      m.material.wireframe = this.wireMode;
+      if (m.userData.matHighlight) m.userData.matHighlight.wireframe = this.wireMode;
+    });
+    // 材质可能被多个网格共享，统一再设一次
+    const seen = new Set();
+    this.meshes.forEach(m => {
+      if (seen.has(m.material)) return;
+      seen.add(m.material);
+      m.material.wireframe = this.wireMode;
+    });
+    return this.wireMode;
+  }
+
+  setAutoRotate(on, speed = 1.1) {
+    this.controls.autoRotate = on;
+    this.controls.autoRotateSpeed = speed;
+  }
+
+  /* ---------- 动作动画控制 ---------- */
+  setAnimationPlaying(on) {
+    if (!this.animActions) return false;
+    this.animPlaying = !!on;
+    this.animActions.forEach(a => { a.paused = !on; });
+    return this.animPlaying;
+  }
+
+  setAnimationSpeed(s) {
+    this.animSpeed = s;
+    if (this.mixer) this.mixer.timeScale = s;
+  }
+
+  restartAnimation() {
+    if (!this.mixer) return;
+    this.animActions.forEach(a => { a.time = 0; a.paused = !this.animPlaying; });
+    this.mixer.setTime(0);
+  }
+
+  /* ---------- 工艺流程联动（第 38 轮） ----------
+   * 给「实时订单」看板读取动画节拍：clock 是单调递增的累计秒数（不 wrap），
+   * 看板用 floor(clock/duration) 数循环、用 (clock%duration)/duration 取相位，
+   * 从而把 7 道工序精确对齐到 240 帧动作序列。 */
+  readFlow() {
+    return {
+      playing: !!this.animPlaying,
+      speed: this.animSpeed || 1,
+      duration: this.animDuration || 10,
+      clock: this.flowClock || 0,
+      // 统一流程（HMI「启动」→ 15 段脚本动作）的实时相位与完工计数。
+      // 订单看板优先用它：3D 动作与看板工序严格同源，不再靠墙钟推算。
+      action: this.flowAction ? this.flowAction.state() : null,
+    };
+  }
+
+  /** 运行时追加一条标注（程序化生成的零件没有 GLB 节点名，直接给 mesh）
+   *  spec: { text, tag?, mesh, node?, at?, overOwn? } —— 结构与 ARM_LABELS 一致。 */
+  addPartLabel(spec) {
+    if (!this.labelLayer) return null;
+    const mesh = spec.mesh || (this.root && this.root.getObjectByName(spec.node));
+    if (!mesh || !mesh.geometry) { console.warn('[Twin] 标注目标缺失：', spec.node || spec.text); return null; }
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+
+    const el = document.createElement('div');
+    el.className = 'lb';
+    if (spec.tag) el.dataset.tag = spec.tag;
+    el.innerHTML = `<span>${spec.text}</span>${spec.tag ? `<em>${spec.tag}</em>` : ''}`;
+    const stem = document.createElement('i');
+    stem.className = 'lb-stem';
+    const dot = document.createElement('i');
+    dot.className = 'lb-dot';
+    this.labelLayer.append(el, stem, dot);
+
+    const L = { spec, mesh, bb: mesh.geometry.boundingBox, el, stem, dot, w: el.offsetWidth, h: el.offsetHeight };
+    this.labels.push(L);
+    return L;
+  }
+
+  /** 高亮当前工序对应的 3D 工位标签（传 tags 数组，来自 orders.js FLOW_STEPS） */
+  setFlowStations(tags) {
+    const set = new Set(tags || []);
+    for (const L of this.labels || []) {
+      L.el.classList.toggle('is-flow', set.has(L.spec.tag));
+    }
+  }
+
+  /* 读取关节真实姿态（用于遥测面板显示真实值而非模拟值） */
+  readJointAngles() {
+    const out = {};
+    const map = { J1: 'RIG_J1', J2: 'RIG_J2', J3: 'RIG_J3', J4: 'RIG_J4', J5: 'RIG_J5', J6: 'RIG_J6' };
+    if (!this.root) return out;
+    for (const [k, n] of Object.entries(map)) {
+      const o = this.root.getObjectByName(n);
+      if (!o) continue;
+      const q = o.quaternion;
+      const ang = 2 * Math.acos(Math.min(1, Math.abs(q.w)));
+      const ax = Math.abs(q.x), ay = Math.abs(q.y), az = Math.abs(q.z);
+      let s = 1;
+      if (ax >= ay && ax >= az) s = Math.sign(q.x) || 1;
+      else if (ay >= az) s = Math.sign(q.y) || 1;
+      else s = Math.sign(q.z) || 1;
+      out[k] = (ang * 180) / Math.PI * s;
+    }
+    return out;
+  }
+
+  /* 自适应画质：低帧率设备上关闭阴影并降低渲染分辨率 */
+  setLowQuality(on) {
+    if (on) {
+      this.renderer.shadowMap.enabled = false;
+      this.renderer.setPixelRatio(1);
+      if (this.grid) {
+        this.grid.material.opacity = 0.55;
+        this.grid.material.transparent = true;
+      }
+      const dirKey = this.scene.children.find(o => o.isDirectionalLight && o.castShadow);
+      if (dirKey) dirKey.castShadow = false;
+      // 保留环境贴图：金属材质（metalness=1）没有环境反射会整片发黑
+      // 性能模式的收益主要来自「关阴影 + 低模 + 像素比 1」
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1));
+      this.lowQuality = true;
+    } else {
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+      if (this.envTexture) this.scene.environment = this.envTexture;
+      this.lowQuality = false;
+    }
+    this._fit && this._fit();
+    if (this.meshes) this.meshes.forEach(m => { m.material.needsUpdate = true; });
+  }
+
+  /* ---------- 部件统计（给部件树用） ---------- */
+  measure(mesh) {
+    const box = new THREE.Box3().setFromObject(mesh);
+    const s = box.getSize(new THREE.Vector3());
+    const g = mesh.geometry;
+    const k = this.normalizeScale ? 1 / this.normalizeScale : 1;   // 还原到模型原始单位（Blender 默认为米）
+    return {
+      name: mesh.name,
+      triangles: Math.round(g.index ? g.index.count / 3 : g.attributes.position.count / 3),
+      material: (mesh.material && mesh.material.name) || '默认材质',
+      size: [s.x * k, s.y * k, s.z * k].map(v => v.toFixed(2)).join(' × '),
+      centerY: (box.min.y + box.max.y) / 2,
+      realSize: new THREE.Vector3(s.x * k, s.y * k, s.z * k)
+    };
+  }
+}

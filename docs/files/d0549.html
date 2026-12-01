@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>cup.glb 单件检查</title>
+<style>html,body{margin:0;background:#101820;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const W = 1000, H = 900;
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H); renderer.setPixelRatio(1);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x141c26);
+scene.add(new THREE.AmbientLight(0xffffff, 1.2));
+const d1 = new THREE.DirectionalLight(0xffffff, 2.2); d1.position.set(1.2, 2, 1.4); scene.add(d1);
+const d2 = new THREE.DirectionalLight(0x9fc6ff, 0.9); d2.position.set(-1.5, 0.6, -1.2); scene.add(d2);
+
+const gltf = await new GLTFLoader().loadAsync('/models/cup.glb');
+const root = gltf.scene;
+scene.add(root);
+const box = new THREE.Box3().setFromObject(root);
+const size = box.getSize(new THREE.Vector3());
+const ctr = box.getCenter(new THREE.Vector3());
+const maxd = Math.max(size.x, size.y, size.z);
+const cam = new THREE.OrthographicCamera(-maxd / 2, maxd / 2, maxd / 2, -maxd / 2, 0.01, maxd * 20);
+scene.add(cam);
+window.__look = (dir, pad = 1.15) => {
+  const h = maxd / 2 * pad, asp = W / H;
+  cam.left = -h * asp; cam.right = h * asp; cam.top = h; cam.bottom = -h;
+  cam.position.set(...dir).normalize().multiplyScalar(maxd * 4).add(ctr);
+  cam.up.set(0, 1, 0); cam.lookAt(ctr); cam.updateProjectionMatrix();
+  renderer.render(scene, cam);
+};
+window.__stats = { size: size.toArray().map(v => +v.toFixed(4)), maxd: +maxd.toFixed(4) };
+renderer.render(scene, cam);
+window.__done = true;
+</script>
+</body></html>

@@ -1,0 +1,39 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;height:100%;background:#0f1216;overflow:hidden}canvas{display:block}
+</style>
+<script type="importmap">{"imports":{"three":"/lib/three.module.min.js","three/addons/":"/lib/jsm/"}}</script>
+</head><body><script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+const W = innerWidth, H = innerHeight;
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H); renderer.setPixelRatio(1);
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x0f1216);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x333844, 2.2));
+const d1 = new THREE.DirectionalLight(0xffffff, 2.4); d1.position.set(1, 1.6, 1.2); scene.add(d1);
+const d2 = new THREE.DirectionalLight(0xffffff, 1.2); d2.position.set(-1.2, 0.8, -1); scene.add(d2);
+const camera = new THREE.PerspectiveCamera(35, W / H, 0.01, 100000);
+const loader = new GLTFLoader();
+window.__m = null;
+loader.load('/models/unload_arm_stl.glb', g => {
+  const o = g.scene; scene.add(o);
+  const bb = new THREE.Box3().setFromObject(o);
+  const c = bb.getCenter(new THREE.Vector3()), s = bb.getSize(new THREE.Vector3());
+  window.__info = { center: [c.x, c.y, c.z], size: [s.x, s.y, s.z], min: [bb.min.x, bb.min.y, bb.min.z], max: [bb.max.x, bb.max.y, bb.max.z] };
+  const R = Math.max(s.x, s.y, s.z);
+  window.__cam = (dx, dy, dz, zoom) => {
+    const k = R * (zoom || 1.7);
+    camera.position.set(c.x + dx * k, c.y + dy * k, c.z + dz * k);
+    camera.lookAt(c); camera.updateMatrixWorld(true);
+    renderer.render(scene, camera);
+  };
+  // 地面网格帮助判断朝向
+  const grid = new THREE.GridHelper(R * 3, 20, 0x223044, 0x1a2230);
+  grid.position.set(c.x, bb.min.y - R * 0.02, c.z); scene.add(grid);
+  window.__ready = true;
+  renderer.render(scene, camera);
+}, undefined, e => { window.__err = String(e); });
+window.addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); });
+</script></body></html>

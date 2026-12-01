@@ -1,0 +1,772 @@
+[
+ {
+  "name": "流程一·取夹爪",
+  "stage": 0,
+  "segs": [
+   0,
+   1,
+   2
+  ],
+  "Dsum": 3.3,
+  "Lsum": 2.5614,
+  "items": [
+   {
+    "sg": 0,
+    "lab": "法兰盘移向夹爪部件",
+    "kind": "move",
+    "len": 0.4453,
+    "durOld": 1.6,
+    "durNew": 0.5737,
+    "vOld": 0.1056,
+    "vNew": 0.2952
+   },
+   {
+    "sg": 1,
+    "lab": "对准夹爪部件",
+    "kind": "move",
+    "len": 1.058,
+    "durOld": 0.9,
+    "durNew": 1.3631,
+    "vOld": 0.4471,
+    "vNew": 0.2952
+   },
+   {
+    "sg": 2,
+    "lab": "吸取夹爪部件",
+    "kind": "move",
+    "len": 1.0581,
+    "durOld": 0.8,
+    "durNew": 1.3632,
+    "vOld": 0.4999,
+    "vNew": 0.2952
+   }
+  ],
+  "vUniform": 0.2952
+ },
+ {
+  "name": "流程一·放夹爪",
+  "stage": 0,
+  "segs": [
+   15,
+   16,
+   17
+  ],
+  "Dsum": 4.4,
+  "Lsum": 3.4493,
+  "items": [
+   {
+    "sg": 15,
+    "lab": "返回末端放置台",
+    "kind": "move",
+    "len": 0.8455,
+    "durOld": 1.8,
+    "durNew": 1.0786,
+    "vOld": 0.1786,
+    "vNew": 0.2981
+   },
+   {
+    "sg": 16,
+    "lab": "对准放回位置",
+    "kind": "move",
+    "len": 1.058,
+    "durOld": 0.9,
+    "durNew": 1.3496,
+    "vOld": 0.4471,
+    "vNew": 0.2981
+   },
+   {
+    "sg": 17,
+    "lab": "放回夹爪·回位",
+    "kind": "move",
+    "len": 1.5457,
+    "durOld": 1.7,
+    "durNew": 1.9718,
+    "vOld": 0.3448,
+    "vNew": 0.2981
+   }
+  ],
+  "vUniform": 0.2981
+ },
+ {
+  "name": "流程二·取吸盘",
+  "stage": 1,
+  "segs": [
+   0,
+   1,
+   2,
+   3
+  ],
+  "Dsum": 3.9,
+  "Lsum": 2.655,
+  "items": [
+   {
+    "sg": 0,
+    "lab": "法兰盘移向末端放置台吸盘",
+    "kind": "move",
+    "len": 0.5131,
+    "durOld": 1.5,
+    "durNew": 0.6548,
+    "vOld": 0.1304,
+    "vNew": 0.298
+   },
+   {
+    "sg": 1,
+    "lab": "降到吸盘法兰盘上方 18 mm",
+    "kind": "move",
+    "len": 1.0398,
+    "durOld": 0.7,
+    "durNew": 1.327,
+    "vOld": 0.5621,
+    "vNew": 0.298
+   },
+   {
+    "sg": 2,
+    "lab": "法兰平底贴住盘顶·吸取吸盘",
+    "kind": "touch",
+    "len": 0.03,
+    "durOld": 0.9,
+    "durNew": 0.55,
+    "vOld": 0.0127,
+    "vNew": 0.0207
+   },
+   {
+    "sg": 3,
+    "lab": "带吸盘竖直抬起",
+    "kind": "move",
+    "len": 1.0721,
+    "durOld": 0.8,
+    "durNew": 1.3682,
+    "vOld": 0.5105,
+    "vNew": 0.298
+   }
+  ],
+  "vUniform": 0.298
+ },
+ {
+  "name": "流程二·放吸盘",
+  "stage": 1,
+  "segs": [
+   22,
+   23,
+   24,
+   25
+  ],
+  "Dsum": 4.2,
+  "Lsum": 3.6528,
+  "items": [
+   {
+    "sg": 22,
+    "lab": "返回末端放置台",
+    "kind": "move",
+    "len": 1.511,
+    "durOld": 1.8,
+    "durNew": 1.5223,
+    "vOld": 0.3192,
+    "vNew": 0.3774
+   },
+   {
+    "sg": 23,
+    "lab": "降到吸盘法兰盘上方 18 mm",
+    "kind": "move",
+    "len": 1.0398,
+    "durOld": 0.7,
+    "durNew": 1.0476,
+    "vOld": 0.5621,
+    "vNew": 0.3774
+   },
+   {
+    "sg": 24,
+    "lab": "法兰平底压回盘顶·放回吸盘",
+    "kind": "touch",
+    "len": 0.03,
+    "durOld": 0.9,
+    "durNew": 0.55,
+    "vOld": 0.0127,
+    "vNew": 0.0207
+   },
+   {
+    "sg": 25,
+    "lab": "退出工位抬升",
+    "kind": "move",
+    "len": 1.072,
+    "durOld": 0.8,
+    "durNew": 1.0801,
+    "vOld": 0.5105,
+    "vNew": 0.3774
+   }
+  ],
+  "vUniform": 0.3774
+ },
+ {
+  "name": "流程三·取喷胶",
+  "stage": 2,
+  "segs": [
+   0,
+   1,
+   2
+  ],
+  "Dsum": 3.8,
+  "Lsum": 2.408,
+  "items": [
+   {
+    "sg": 0,
+    "lab": "法兰盘移向点胶阀",
+    "kind": "move",
+    "len": 0.6354,
+    "durOld": 1.8,
+    "durNew": 1.0028,
+    "vOld": 0.1342,
+    "vNew": 0.241
+   },
+   {
+    "sg": 1,
+    "lab": "法兰平底贴住安装盘",
+    "kind": "move",
+    "len": 0.8864,
+    "durOld": 1,
+    "durNew": 1.3988,
+    "vOld": 0.3366,
+    "vNew": 0.241
+   },
+   {
+    "sg": 2,
+    "lab": "带阀竖直抬起·离开安装盘",
+    "kind": "move",
+    "len": 0.8862,
+    "durOld": 1,
+    "durNew": 1.3985,
+    "vOld": 0.3387,
+    "vNew": 0.241
+   }
+  ],
+  "vUniform": 0.241
+ },
+ {
+  "name": "流程三·放喷胶",
+  "stage": 2,
+  "segs": [
+   10,
+   11,
+   12
+  ],
+  "Dsum": 4.4,
+  "Lsum": 3.5971,
+  "items": [
+   {
+    "sg": 10,
+    "lab": "搬运点胶阀回末端放置台",
+    "kind": "move",
+    "len": 1.8246,
+    "durOld": 2.4,
+    "durNew": 2.2319,
+    "vOld": 0.2889,
+    "vNew": 0.3109
+   },
+   {
+    "sg": 11,
+    "lab": "对准安装盘·压回",
+    "kind": "move",
+    "len": 0.8864,
+    "durOld": 1,
+    "durNew": 1.0842,
+    "vOld": 0.3366,
+    "vNew": 0.3109
+   },
+   {
+    "sg": 12,
+    "lab": "法兰脱离·阀留在盘上",
+    "kind": "move",
+    "len": 0.8861,
+    "durOld": 1,
+    "durNew": 1.0839,
+    "vOld": 0.3387,
+    "vNew": 0.3109
+   }
+  ],
+  "vUniform": 0.3109
+ },
+ {
+  "name": "流程四·取夹爪",
+  "stage": 3,
+  "segs": [
+   0,
+   1,
+   2
+  ],
+  "Dsum": 3.3,
+  "Lsum": 2.5674,
+  "items": [
+   {
+    "sg": 0,
+    "lab": "法兰盘移向夹爪部件",
+    "kind": "move",
+    "len": 0.4513,
+    "durOld": 1.6,
+    "durNew": 0.5801,
+    "vOld": 0.1074,
+    "vNew": 0.2958
+   },
+   {
+    "sg": 1,
+    "lab": "对准夹爪部件",
+    "kind": "move",
+    "len": 1.058,
+    "durOld": 0.9,
+    "durNew": 1.3599,
+    "vOld": 0.447,
+    "vNew": 0.2958
+   },
+   {
+    "sg": 2,
+    "lab": "吸取夹爪部件",
+    "kind": "move",
+    "len": 1.0581,
+    "durOld": 0.8,
+    "durNew": 1.36,
+    "vOld": 0.4999,
+    "vNew": 0.2958
+   }
+  ],
+  "vUniform": 0.2958
+ },
+ {
+  "name": "流程四·放夹爪",
+  "stage": 3,
+  "segs": [
+   24,
+   25,
+   26
+  ],
+  "Dsum": 4.5,
+  "Lsum": 3.9242,
+  "items": [
+   {
+    "sg": 24,
+    "lab": "返回末端放置台",
+    "kind": "move",
+    "len": 1.3204,
+    "durOld": 1.8,
+    "durNew": 1.5141,
+    "vOld": 0.279,
+    "vNew": 0.3316
+   },
+   {
+    "sg": 25,
+    "lab": "对准放回位置",
+    "kind": "move",
+    "len": 1.0581,
+    "durOld": 0.9,
+    "durNew": 1.2133,
+    "vOld": 0.4471,
+    "vNew": 0.3316
+   },
+   {
+    "sg": 26,
+    "lab": "放回夹爪·回位",
+    "kind": "move",
+    "len": 1.5457,
+    "durOld": 1.8,
+    "durNew": 1.7725,
+    "vOld": 0.3266,
+    "vNew": 0.3316
+   }
+  ],
+  "vUniform": 0.3316
+ },
+ {
+  "name": "流程五·取吸盘",
+  "stage": 4,
+  "segs": [
+   0,
+   1,
+   2,
+   3
+  ],
+  "Dsum": 3.9,
+  "Lsum": 2.655,
+  "items": [
+   {
+    "sg": 0,
+    "lab": "法兰盘移向末端放置台吸盘",
+    "kind": "move",
+    "len": 0.5131,
+    "durOld": 1.5,
+    "durNew": 0.6548,
+    "vOld": 0.1304,
+    "vNew": 0.298
+   },
+   {
+    "sg": 1,
+    "lab": "降到吸盘法兰盘上方 18 mm",
+    "kind": "move",
+    "len": 1.0398,
+    "durOld": 0.7,
+    "durNew": 1.327,
+    "vOld": 0.5621,
+    "vNew": 0.298
+   },
+   {
+    "sg": 2,
+    "lab": "法兰平底贴住盘顶·吸取吸盘",
+    "kind": "touch",
+    "len": 0.03,
+    "durOld": 0.9,
+    "durNew": 0.55,
+    "vOld": 0.0127,
+    "vNew": 0.0207
+   },
+   {
+    "sg": 3,
+    "lab": "带吸盘竖直抬起",
+    "kind": "move",
+    "len": 1.0721,
+    "durOld": 0.8,
+    "durNew": 1.3682,
+    "vOld": 0.5105,
+    "vNew": 0.298
+   }
+  ],
+  "vUniform": 0.298
+ },
+ {
+  "name": "流程五·放吸盘",
+  "stage": 4,
+  "segs": [
+   9,
+   10,
+   11,
+   12
+  ],
+  "Dsum": 4.2,
+  "Lsum": 3.6528,
+  "items": [
+   {
+    "sg": 9,
+    "lab": "返回末端放置台",
+    "kind": "move",
+    "len": 1.511,
+    "durOld": 1.8,
+    "durNew": 1.5223,
+    "vOld": 0.3192,
+    "vNew": 0.3774
+   },
+   {
+    "sg": 10,
+    "lab": "降到吸盘法兰盘上方 18 mm",
+    "kind": "move",
+    "len": 1.0397,
+    "durOld": 0.7,
+    "durNew": 1.0475,
+    "vOld": 0.5671,
+    "vNew": 0.3774
+   },
+   {
+    "sg": 11,
+    "lab": "法兰平底压回盘顶·放回吸盘",
+    "kind": "touch",
+    "len": 0.03,
+    "durOld": 0.9,
+    "durNew": 0.55,
+    "vOld": 0.0127,
+    "vNew": 0.0207
+   },
+   {
+    "sg": 12,
+    "lab": "退出工位抬升",
+    "kind": "move",
+    "len": 1.0721,
+    "durOld": 0.8,
+    "durNew": 1.0801,
+    "vOld": 0.5065,
+    "vNew": 0.3774
+   }
+  ],
+  "vUniform": 0.3774
+ },
+ {
+  "name": "流程六·取夹爪",
+  "stage": 5,
+  "segs": [
+   0,
+   1,
+   2
+  ],
+  "Dsum": 3.3,
+  "Lsum": 2.5673,
+  "items": [
+   {
+    "sg": 0,
+    "lab": "法兰盘移向夹爪部件",
+    "kind": "move",
+    "len": 0.4513,
+    "durOld": 1.6,
+    "durNew": 0.5801,
+    "vOld": 0.107,
+    "vNew": 0.2958
+   },
+   {
+    "sg": 1,
+    "lab": "对准夹爪部件",
+    "kind": "move",
+    "len": 1.0581,
+    "durOld": 0.9,
+    "durNew": 1.36,
+    "vOld": 0.4471,
+    "vNew": 0.2958
+   },
+   {
+    "sg": 2,
+    "lab": "吸取夹爪部件",
+    "kind": "move",
+    "len": 1.058,
+    "durOld": 0.8,
+    "durNew": 1.3599,
+    "vOld": 0.5038,
+    "vNew": 0.2958
+   }
+  ],
+  "vUniform": 0.2958
+ },
+ {
+  "name": "流程六·放夹爪",
+  "stage": 5,
+  "segs": [
+   26,
+   27,
+   28
+  ],
+  "Dsum": 4.5,
+  "Lsum": 3.4492,
+  "items": [
+   {
+    "sg": 26,
+    "lab": "返回末端放置台",
+    "kind": "move",
+    "len": 0.8455,
+    "durOld": 1.8,
+    "durNew": 1.1031,
+    "vOld": 0.1786,
+    "vNew": 0.2915
+   },
+   {
+    "sg": 27,
+    "lab": "对准放回位置",
+    "kind": "move",
+    "len": 1.058,
+    "durOld": 0.9,
+    "durNew": 1.3803,
+    "vOld": 0.447,
+    "vNew": 0.2915
+   },
+   {
+    "sg": 28,
+    "lab": "放回夹爪·回位",
+    "kind": "move",
+    "len": 1.5457,
+    "durOld": 1.8,
+    "durNew": 2.0166,
+    "vOld": 0.3266,
+    "vNew": 0.2915
+   }
+  ],
+  "vUniform": 0.2915
+ },
+ {
+  "name": "流程七·取吸盘",
+  "stage": 6,
+  "segs": [
+   0,
+   1,
+   2,
+   3
+  ],
+  "Dsum": 3.9,
+  "Lsum": 2.655,
+  "items": [
+   {
+    "sg": 0,
+    "lab": "法兰盘移向末端放置台吸盘",
+    "kind": "move",
+    "len": 0.5131,
+    "durOld": 1.5,
+    "durNew": 0.6548,
+    "vOld": 0.1299,
+    "vNew": 0.298
+   },
+   {
+    "sg": 1,
+    "lab": "降到吸盘法兰盘上方 18 mm",
+    "kind": "move",
+    "len": 1.0398,
+    "durOld": 0.7,
+    "durNew": 1.327,
+    "vOld": 0.5621,
+    "vNew": 0.298
+   },
+   {
+    "sg": 2,
+    "lab": "法兰平底贴住盘顶·吸取吸盘",
+    "kind": "touch",
+    "len": 0.03,
+    "durOld": 0.9,
+    "durNew": 0.55,
+    "vOld": 0.0127,
+    "vNew": 0.0207
+   },
+   {
+    "sg": 3,
+    "lab": "带吸盘竖直抬起",
+    "kind": "move",
+    "len": 1.0721,
+    "durOld": 0.8,
+    "durNew": 1.3682,
+    "vOld": 0.5105,
+    "vNew": 0.298
+   }
+  ],
+  "vUniform": 0.298
+ },
+ {
+  "name": "流程七·放吸盘",
+  "stage": 6,
+  "segs": [
+   11,
+   12,
+   13,
+   14
+  ],
+  "Dsum": 4.3,
+  "Lsum": 3.4206,
+  "items": [
+   {
+    "sg": 11,
+    "lab": "返回末端放置台",
+    "kind": "move",
+    "len": 1.2788,
+    "durOld": 1.9,
+    "durNew": 1.4143,
+    "vOld": 0.2566,
+    "vNew": 0.3438
+   },
+   {
+    "sg": 12,
+    "lab": "降到吸盘法兰盘上方 18 mm",
+    "kind": "move",
+    "len": 1.0398,
+    "durOld": 0.7,
+    "durNew": 1.15,
+    "vOld": 0.5621,
+    "vNew": 0.3438
+   },
+   {
+    "sg": 13,
+    "lab": "法兰平底压回盘顶·放回吸盘",
+    "kind": "touch",
+    "len": 0.03,
+    "durOld": 0.9,
+    "durNew": 0.55,
+    "vOld": 0.0127,
+    "vNew": 0.0207
+   },
+   {
+    "sg": 14,
+    "lab": "退出工位抬升",
+    "kind": "move",
+    "len": 1.072,
+    "durOld": 0.8,
+    "durNew": 1.1857,
+    "vOld": 0.5105,
+    "vNew": 0.3438
+   }
+  ],
+  "vUniform": 0.3438
+ },
+ {
+  "name": "流程八·取夹爪",
+  "stage": 7,
+  "segs": [
+   0,
+   1,
+   2
+  ],
+  "Dsum": 3.3,
+  "Lsum": 2.567,
+  "items": [
+   {
+    "sg": 0,
+    "lab": "法兰盘移向夹爪部件",
+    "kind": "move",
+    "len": 0.4513,
+    "durOld": 1.6,
+    "durNew": 0.5802,
+    "vOld": 0.1074,
+    "vNew": 0.2958
+   },
+   {
+    "sg": 1,
+    "lab": "对准夹爪部件",
+    "kind": "move",
+    "len": 1.058,
+    "durOld": 0.9,
+    "durNew": 1.3602,
+    "vOld": 0.4471,
+    "vNew": 0.2958
+   },
+   {
+    "sg": 2,
+    "lab": "吸取夹爪部件",
+    "kind": "move",
+    "len": 1.0577,
+    "durOld": 0.8,
+    "durNew": 1.3597,
+    "vOld": 0.5036,
+    "vNew": 0.2958
+   }
+  ],
+  "vUniform": 0.2958
+ },
+ {
+  "name": "流程八·放夹爪",
+  "stage": 7,
+  "segs": [
+   13,
+   14,
+   15
+  ],
+  "Dsum": 4.4,
+  "Lsum": 3.7727,
+  "items": [
+   {
+    "sg": 13,
+    "lab": "返回末端放置台",
+    "kind": "move",
+    "len": 1.1689,
+    "durOld": 1.8,
+    "durNew": 1.3633,
+    "vOld": 0.247,
+    "vNew": 0.326
+   },
+   {
+    "sg": 14,
+    "lab": "对准放回位置",
+    "kind": "move",
+    "len": 1.0581,
+    "durOld": 0.9,
+    "durNew": 1.234,
+    "vOld": 0.4471,
+    "vNew": 0.326
+   },
+   {
+    "sg": 15,
+    "lab": "放回夹爪·回位",
+    "kind": "move",
+    "len": 1.5457,
+    "durOld": 1.7,
+    "durNew": 1.8027,
+    "vOld": 0.3461,
+    "vNew": 0.326
+   }
+  ],
+  "vUniform": 0.326
+ }
+]

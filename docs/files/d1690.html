@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    width: 1560px; padding: 34px 38px 30px;
+    background: #ffffff;
+    font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    color: #1d2733;
+  }
+  h1 { font-size: 27px; font-weight: 700; letter-spacing: .3px; }
+  h1 em { font-style: normal; color: #b3261e; }
+  .sub { margin-top: 7px; font-size: 14px; color: #64707d; line-height: 1.7; }
+  .sub b { color: #1d2733; }
+  .grid { margin-top: 22px; display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .cell { border: 1px solid #dde3ea; border-radius: 10px; overflow: hidden; background: #f7f9fb; }
+  .cap {
+    display: flex; align-items: baseline; gap: 10px;
+    padding: 10px 14px 9px; background: #fff; border-bottom: 1px solid #e6ebf1;
+  }
+  .tag { font-size: 15px; font-weight: 700; }
+  .tag.bad { color: #b3261e; }
+  .tag.good { color: #12784a; }
+  .note { font-size: 12.5px; color: #6b7784; }
+  img { display: block; width: 100%; }
+  .rowlabel {
+    grid-column: 1 / -1; display: flex; align-items: center; gap: 10px;
+    font-size: 12.5px; color: #8894a1; letter-spacing: .5px;
+    margin: 6px 0 -6px;
+  }
+  .rowlabel i { flex: 1; height: 1px; background: #e6ebf1; }
+  .foot {
+    margin-top: 20px; padding: 14px 18px; border-radius: 10px;
+    background: #f4f7fa; border: 1px solid #e2e8ef;
+    display: flex; gap: 34px; font-size: 13.5px; color: #3d4a58; line-height: 1.75;
+  }
+  .foot b { color: #1d2733; }
+  .kpi { font-size: 15px; font-weight: 700; }
+  .kpi .o { color: #b3261e; } .kpi .n { color: #12784a; }
+</style>
+</head>
+<body>
+  <h1>腕部壳体 ↔ 摄像头 1 安装座：穿模消除（第 142 轮）</h1>
+  <div class="sub">
+    同一帧（流程一 · 段 8 / 第 2022 帧）、同一机位。<b>只把安装座绕自身立柱竖轴转 −90°</b>（悬臂由 −x 摆到 +z），
+    机械臂姿态、轨迹、节拍、其余夹具一律未动。
+  </div>
+
+  <div class="grid">
+    <div class="rowlabel">机位 A（前上方）<i></i></div>
+
+    <div class="cell">
+      <div class="cap"><span class="tag bad">改前</span><span class="note">红色横臂插进腕罩右侧叉口，底座圆盘埋进壳体</span></div>
+      <img src="iso_az25_before.png">
+    </div>
+    <div class="cell">
+      <div class="cap"><span class="tag good">改后</span><span class="note">安装座整体让开，叉口完全空出</span></div>
+      <img src="iso_az25_after.png">
+    </div>
+
+    <div class="rowlabel">机位 B（侧上方，最能看出咬合关系）<i></i></div>
+
+    <div class="cell">
+      <div class="cap"><span class="tag bad">改前</span><span class="note">实测最小间距 0.4 mm —— 已经是互相穿透</span></div>
+      <img src="iso_az70_before.png">
+    </div>
+    <div class="cell">
+      <div class="cap"><span class="tag good">改后</span><span class="note">实测最小间距 11.3 mm，肉眼可见间隙</span></div>
+      <img src="iso_az70_after.png">
+    </div>
+  </div>
+
+  <div class="foot">
+    <div>全流程 36000 帧逐帧扫描<br><span class="kpi"><span class="o">0.4 mm</span> → <span class="n">11.3 mm</span></span>（腕罩 ↔ 结构铝）</div>
+    <div>整条手臂 8 件逐帧复核<br>大臂 / 小臂 / 底座与该区 <b>60 mm 内零交集</b></div>
+    <div>十段回归<br><b>36000 帧 / 600.0 s</b>，收尾指纹逐位未变</div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,63 @@
+{
+ "grip": {
+  "pose": "KF.toolGrip",
+  "seamMM": 0.033,
+  "eccMM": 0.01,
+  "liftedMM": 0
+ },
+ "cup": {
+  "pose": "KF2.vacIn",
+  "seamMM": 0.052,
+  "eccMM": 0.024,
+  "jumpMM": 0,
+  "riseWithFlangeMM": 62.9,
+  "homeErrMM": 0
+ },
+ "valve": {
+  "pose": "KF3.vlvGrip",
+  "found": true,
+  "seamMM": 0.053,
+  "eccMM": 0.024,
+  "jumpMM": 0,
+  "tipLocal": [
+   -0.05802,
+   -0.000952,
+   0.206055
+  ],
+  "tipAtGrip": [
+   -0.7731,
+   1.8005,
+   0.8707
+  ],
+  "tipSeamToDiscMM": 0,
+  "riseWithFlangeMM": 62.9,
+  "glueCorners": [
+   [
+    0.505,
+    2.0202,
+    -0.15
+   ],
+   [
+    0.561,
+    2.0202,
+    -0.1501
+   ],
+   [
+    0.5609,
+    2.0202,
+    -0.094
+   ],
+   [
+    0.5049,
+    2.0202,
+    -0.094
+   ]
+  ],
+  "glueUp": [
+   0.5329,
+   2.1102,
+   -0.1221
+  ],
+  "homeErrMM": 0
+ }
+}

@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>plate_src.stl 原样解剖</title>
+<style>html,body{margin:0;background:#0e1220;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+
+const W = 1000, H = 820;
+const S = 2.386016545956327e-3, SZ0 = 445.6414490;
+const OX = -0.9413, OY = 1.6502, OZ = 0.6526;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H); renderer.setPixelRatio(1);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.localClippingEnabled = true;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x18202c);
+scene.add(new THREE.AmbientLight(0xffffff, 1.25));
+const d1 = new THREE.DirectionalLight(0xffffff, 1.9); d1.position.set(-0.6, 2.0, 1.2); scene.add(d1);
+const d2 = new THREE.DirectionalLight(0xa8c4e8, 0.9); d2.position.set(1.6, 1.2, -1.0); scene.add(d2);
+const d3 = new THREE.DirectionalLight(0xffffff, 0.6); d3.position.set(0, -1.6, 0); scene.add(d3);
+
+const geo = await new STLLoader().loadAsync('/models/plate_src.stl');
+geo.scale(S, S, S);
+geo.translate(OX, OY, OZ - SZ0 * S);
+geo.computeVertexNormals();
+geo.computeBoundingBox();
+const bb = geo.boundingBox;
+window.__bb = { min: bb.min.toArray(), max: bb.max.toArray(), tris: geo.attributes.position.count / 3 };
+
+const mat = new THREE.MeshStandardMaterial({ color: 0x8f98a6, roughness: 0.55, metalness: 0.25, side: THREE.DoubleSide });
+const mesh = new THREE.Mesh(geo, mat);
+scene.add(mesh);
+
+const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.001, 20);
+scene.add(cam);
+const DIST = 3.0;
+
+function frame(dir, target, half) {
+  const asp = W / H;
+  cam.left = -half * asp; cam.right = half * asp; cam.top = half; cam.bottom = -half;
+  cam.position.set(dir[0], dir[1], dir[2]).normalize().multiplyScalar(DIST).add(new THREE.Vector3(...target));
+  cam.up.set(0, 1, 0);
+  cam.lookAt(new THREE.Vector3(...target));
+  cam.updateProjectionMatrix();
+}
+window.__view = (dir, target, half, clip) => {
+  if (clip === null || clip === undefined) { mat.clippingPlanes = []; }
+  else { mat.clippingPlanes = [new THREE.Plane(new THREE.Vector3(clip[0], clip[1], clip[2]), clip[3])]; mat.side = THREE.DoubleSide; }
+  mat.needsUpdate = true;
+  frame(dir, target, half);
+  renderer.render(scene, cam);
+  return true;
+};
+// 竖直剖切：保留下侧（z<zc 或 x<xc）—— Plane(n·p + c > 0 保留)
+window.__cutZ = (zc, dir, target, half) => window.__view(dir, target, half, [0, 0, -1, zc]);
+window.__cutX = (xc, dir, target, half) => window.__view(dir, target, half, [-1, 0, 0, xc]);
+window.__done = true;
+frame([0.001, 1, 0.001], [-0.442, 2.10, 0.87], 0.12);
+renderer.render(scene, cam);
+</script>
+</body></html>

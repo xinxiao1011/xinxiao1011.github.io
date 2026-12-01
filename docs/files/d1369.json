@@ -1,0 +1,197 @@
+{
+ "total": 5,
+ "buckets": {
+  "新_柜体橙": {
+   "n": 1,
+   "verts": 100884,
+   "hasUV": 0,
+   "hasNormal": 1,
+   "mats": [
+    {
+     "name": "新_柜体橙",
+     "type": "MeshStandardMaterial",
+     "color": "#be5a31",
+     "roughness": 0.55,
+     "metalness": 0.03,
+     "envMapIntensity": 0.16,
+     "emissive": "#0b0402",
+     "emissiveIntensity": 1,
+     "map": false,
+     "roughMap": false,
+     "normalMap": false
+    }
+   ]
+  },
+  "新_柜体暗": {
+   "n": 1,
+   "verts": 73099,
+   "hasUV": 0,
+   "hasNormal": 1,
+   "mats": [
+    {
+     "name": "新_柜体暗",
+     "type": "MeshStandardMaterial",
+     "color": "#24282c",
+     "roughness": 0.52,
+     "metalness": 0.35,
+     "envMapIntensity": 0.45,
+     "emissive": "#000000",
+     "emissiveIntensity": 1,
+     "map": false,
+     "roughMap": false,
+     "normalMap": false
+    }
+   ]
+  },
+  "新_柜体白": {
+   "n": 1,
+   "verts": 41122,
+   "hasUV": 0,
+   "hasNormal": 1,
+   "mats": [
+    {
+     "name": "新_柜体白",
+     "type": "MeshStandardMaterial",
+     "color": "#f0ece4",
+     "roughness": 0.55,
+     "metalness": 0.02,
+     "envMapIntensity": 0.14,
+     "emissive": "#0e0d0b",
+     "emissiveIntensity": 1,
+     "map": false,
+     "roughMap": false,
+     "normalMap": false
+    }
+   ]
+  },
+  "新_柜体钢": {
+   "n": 1,
+   "verts": 58116,
+   "hasUV": 0,
+   "hasNormal": 1,
+   "mats": [
+    {
+     "name": "新_柜体钢",
+     "type": "MeshStandardMaterial",
+     "color": "#d8dde1",
+     "roughness": 0.34,
+     "metalness": 0.55,
+     "envMapIntensity": 1.15,
+     "emissive": "#0a0b0c",
+     "emissiveIntensity": 1,
+     "map": false,
+     "roughMap": false,
+     "normalMap": false
+    }
+   ]
+  },
+  "新_柜体缝": {
+   "n": 1,
+   "verts": 120,
+   "hasUV": 0,
+   "hasNormal": 1,
+   "mats": [
+    {
+     "name": "新_柜体缝",
+     "type": "MeshStandardMaterial",
+     "color": "#15181b",
+     "roughness": 0.62,
+     "metalness": 0.25,
+     "envMapIntensity": 0.3,
+     "emissive": "#000000",
+     "emissiveIntensity": 1,
+     "map": false,
+     "roughMap": false,
+     "normalMap": false
+    }
+   ]
+  }
+ },
+ "meshes": [
+  {
+   "name": "BATCH_新_柜体橙",
+   "mat": "新_柜体橙",
+   "verts": 100884,
+   "uv": false,
+   "uvCount": 0,
+   "size": [
+    2.72,
+    1.599,
+    1.432
+   ],
+   "center": [
+    -0.005,
+    0.779,
+    2.084
+   ]
+  },
+  {
+   "name": "BATCH_新_柜体暗",
+   "mat": "新_柜体暗",
+   "verts": 73099,
+   "uv": false,
+   "uvCount": 0,
+   "size": [
+    2.94,
+    1.455,
+    5.72
+   ],
+   "center": [
+    -0.07,
+    0.708,
+    0
+   ]
+  },
+  {
+   "name": "BATCH_新_柜体白",
+   "mat": "新_柜体白",
+   "verts": 41122,
+   "uv": false,
+   "uvCount": 0,
+   "size": [
+    2.881,
+    1.599,
+    3.984
+   ],
+   "center": [
+    -0.068,
+    0.779,
+    -0.601
+   ]
+  },
+  {
+   "name": "BATCH_新_柜体钢",
+   "mat": "新_柜体钢",
+   "verts": 58116,
+   "uv": false,
+   "uvCount": 0,
+   "size": [
+    2.912,
+    1.527,
+    5.528
+   ],
+   "center": [
+    -0.053,
+    0.815,
+    0.055
+   ]
+  },
+  {
+   "name": "BATCH_新_柜体缝",
+   "mat": "新_柜体缝",
+   "verts": 120,
+   "uv": false,
+   "uvCount": 0,
+   "size": [
+    1.173,
+    1.52,
+    5.33
+   ],
+   "center": [
+    0.773,
+    0.795,
+    0.142
+   ]
+  }
+ ]
+}

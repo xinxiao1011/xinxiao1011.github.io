@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>芯片实验工作台 · 数字孪生平台</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1626'/%3E%3Cpath d='M16 6v20M6 16h20' stroke='%2322d3ee' stroke-width='2.4' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='16' r='3.4' fill='%2322d3ee'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- ================= 顶栏 ================= -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">◈</div>
+      <div>
+        <h1>芯片实验工作台数字孪生平台</h1>
+        <div class="sub">DIGITAL TWIN · REAL-TIME MONITORING</div>
+      </div>
+    </div>
+    <div class="grow"></div>
+    <button class="docbtn" id="btn-docs" title="资料中心：分流程 / 任务日志 / 项目文档 / 工程代码 / 质检截图 / 3D 资产（全量导入）">
+      <span class="docbtn-ico">▤</span>资料中心<b id="doc-count">…</b>
+    </button>
+    <div class="pill pill-order" id="order-pill"><i></i><span id="order-pill-txt">订单加载中…</span></div>
+    <div class="pill" id="sys-status"><i></i>系统在线</div>
+    <div class="clock" id="clock">--:--:--</div>
+  </header>
+
+  <!-- ================= 左：部件树 ================= -->
+  <aside class="panel panel--left">
+    <div class="panel-head">模型部件树</div>
+    <div class="panel-body">
+      <input class="tree-search" id="tree-search" type="search" placeholder="搜索部件名称…">
+      <div id="tree"></div>
+    </div>
+    <div class="panel-foot" id="tree-stat">等待模型加载…</div>
+  </aside>
+
+  <!-- ================= 中：3D 视图 ================= -->
+  <main class="stage" id="stage">
+    <div class="overlay" id="overlay">
+      <div class="spinner"></div>
+      <div class="pct" id="ov-pct">0%</div>
+      <div class="progress"><i id="ov-bar"></i></div>
+      <div class="steps" id="ov-steps">初始化 3D 引擎…</div>
+    </div>
+
+    <div class="hud">
+      <div class="hud-item">部件 <b id="hud-parts">-</b></div>
+      <div class="hud-item">面数 <b id="hud-tris">-</b></div>
+      <div class="hud-item">选中 <b id="hud-sel">无</b></div>
+      <div class="hud-item">帧率 <b id="hud-fps">-</b></div>
+    </div>
+
+    <div class="card-info" id="card-info">
+      <span class="close" id="info-close">✕</span>
+      <h4 id="info-name">部件信息</h4>
+      <div class="row"><span>三角面</span><b id="info-tris">-</b></div>
+      <div class="row"><span>材质</span><b id="info-mat">-</b></div>
+      <div class="row"><span>尺寸 m</span><b id="info-size">-</b></div>
+      <div class="row"><span>状态</span><b id="info-status" style="color:#34d399">运行正常</b></div>
+    </div>
+
+    <div class="toolbar">
+      <button class="tbtn is-primary" id="btn-play">▶ 动作演示</button>
+      <button class="tbtn" id="btn-speed">速度 1.0×</button>
+      <button class="tbtn on" id="btn-label">标签</button>
+      <button class="tbtn" id="btn-reset">重置视角</button>
+      <button class="tbtn on" id="btn-shell">站房剖视</button>
+      <button class="tbtn" id="btn-wire">线框</button>
+      <button class="tbtn" id="btn-rotate">自动旋转</button>
+      <button class="tbtn" id="btn-clear">取消选择</button>
+    </div>
+  </main>
+
+  <!-- ================= 右：数据 ================= -->
+  <aside class="panel panel--right">
+    <div class="panel-head">实时订单 / 遥测数据</div>
+    <div class="panel-body">
+      <!-- 第 38 轮：实时订单按工艺流程流转，骨架由 js/orders.js 生成 -->
+      <section class="data-card order-card" id="order-card"></section>
+      <section class="data-card">
+        <h3>机械臂关节角度</h3>
+        <div class="joint-grid" id="joint-grid"></div>
+      </section>
+      <section class="data-card">
+        <h3>传感器监控</h3>
+        <div id="sensor-list"></div>
+      </section>
+      <section class="data-card">
+        <h3>运行指标</h3>
+        <div class="kpi-grid">
+          <div class="kpi"><div class="kv g" id="kpi-oee">100%</div><div class="kn">稼动率</div></div>
+          <div class="kpi"><div class="kv" id="kpi-cycle">0</div><div class="kn">循环次数</div></div>
+          <div class="kpi"><div class="kv a" id="kpi-alarm">0</div><div class="kn">报警数</div></div>
+        </div>
+      </section>
+      <section class="data-card">
+        <h3>事件 / 报警日志</h3>
+        <div class="log" id="log"></div>
+      </section>
+    </div>
+  </aside>
+
+  <!-- ================= 底栏 ================= -->
+  <footer class="footer">
+    <div>
+      <h5>设备状态</h5>
+      <div class="frow"><span>工作台机械臂 STL 装配</span><b class="run" id="dev-arm">● 运行中</b></div>
+      <div class="frow"><span>控制系统 PLC</span><b class="ok">● 正常</b></div>
+      <div class="frow"><span>视觉检测模块</span><b class="ok">● 在线</b></div>
+      <div class="frow"><span>安全联锁</span><b class="ok">● 已使能</b></div>
+    </div>
+    <div>
+      <h5>末端振动趋势 (mm/s)</h5>
+      <canvas id="vib-chart"></canvas>
+    </div>
+    <div>
+      <h5>平台信息</h5>
+      <div class="frow"><span>孪生模型</span><b id="pf-model">chip_scene.glb</b></div>
+      <div class="frow"><span>网格部件 / 材质</span><b id="pf-count">-</b></div>
+      <div class="frow"><span>整体尺寸</span><b id="pf-size">-</b></div>
+      <div class="frow"><span>渲染引擎</span><b>Three.js · 本地资源</b></div>
+      <div class="frow"><span>加载耗时</span><b id="pf-time">-</b></div>
+    </div>
+  </footer>
+</div>
+
+<!-- ================= 资料中心（全屏抽屉，默认关闭） ================= -->
+<div class="docdrawer" id="doc-drawer">
+  <div class="docdrawer-panel">
+    <header class="docbar">
+      <div class="docbar-t"><b>资料中心</b><span id="doc-stat">载入中…</span></div>
+      <input id="doc-search" type="search" placeholder="搜索标题 / 正文关键词…（流程 · 日志 · 文档 · 代码 · 截图 · 资产）">
+      <button id="doc-close" title="关闭（Esc）">✕</button>
+    </header>
+    <div class="docmain">
+      <aside class="doclist" id="doc-list"></aside>
+      <section class="docview" id="doc-view">
+        <div class="doc-empty">选择左侧文档开始阅读</div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "./lib/three.module.min.js",
+    "three/addons/": "./lib/jsm/"
+  }
+}
+</script>
+<script type="module" src="./js/app.js"></script>
+
+<!-- 启动看门狗：模块脚本若未能执行（路径错误 / importmap 不支持等），给出明确提示而不是卡在 0% -->
+<script>
+(function () {
+  var t0 = Date.now();
+  var timer = setInterval(function () {
+    if (window.__twinBooted) { clearInterval(timer); return; }
+    if (Date.now() - t0 < 8000) return;
+    clearInterval(timer);
+    var ov = document.getElementById('overlay');
+    if (!ov || ov.classList.contains('done') || ov.classList.contains('error')) return;
+    ov.classList.add('error');
+    document.getElementById('ov-pct').textContent = '启动失败';
+    document.getElementById('ov-steps').innerHTML =
+      '页面脚本未能启动：请确认 js/app.js、lib/ 目录与本页面在同一服务器路径下，' +
+      '并通过 http(s) 访问（不能用 file:// 直接打开）。<br>' +
+      '<span style="font-size:10.5px;opacity:.7">当前地址：' + location.href + '</span>';
+    var btn = document.createElement('button');
+    btn.className = 'btn-retry';
+    btn.textContent = '重新加载';
+    btn.onclick = function () { location.reload(); };
+    ov.appendChild(btn);
+  }, 1000);
+})();
+</script>
+</body>
+</html>

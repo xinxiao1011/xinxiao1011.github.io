@@ -1,0 +1,358 @@
+import { TwinViewer } from './viewer.js';
+import { Telemetry, JOINTS } from './telemetry.js';
+import { OrderFlow } from './orders.js';
+import { initDocs } from './docs.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const $ = id => document.getElementById(id);
+
+// 高模（66 万面）与低模（19.8 万面，LOD 减面）二选一，按显卡能力自动决定
+const MODEL_HIGH = 'models/bench_anim_draco.glb';
+const MODEL_LOW  = 'models/bench_lite_draco.glb';
+let MODEL_URL = MODEL_HIGH;
+
+// 下料机械手（第 84 轮）：用户在「芯片」文件夹里重建的 STL，已由 tools/stl2glb.py
+// 拆件转成 GLB（15 件 / 571 KB）。它必须在 TwinViewer 构造前拿到手 ——
+// init() 是同步的，拿不到就回退到 js/unloadarm.js 的程序化模型。
+const UNLOAD_GLB = 'models/unload_arm_stl.glb';
+
+let fpsSamples = [];
+let qualityDowngraded = false;
+
+/* ============================================================
+ * 加载遮罩控制
+ * ============================================================ */
+const overlay = $('overlay');
+const ovPct = $('ov-pct');
+const ovBar = $('ov-bar');
+const ovSteps = $('ov-steps');
+
+let currentPct = 0;
+function setProgress(pct, text) {
+  currentPct = Math.max(currentPct, Math.min(pct, 100));
+  ovPct.textContent = Math.round(currentPct) + '%';
+  ovBar.style.width = currentPct + '%';
+  if (text) ovSteps.textContent = text;
+}
+function failOverlay(reason) {
+  overlay.classList.add('error');
+  overlay.classList.remove('done');
+  ovPct.textContent = '加载失败';
+  ovBar.style.background = '#f87171';
+  ovBar.style.width = '100%';
+  ovSteps.innerHTML = `${reason}<br><span style="font-size:10.5px;opacity:.7">请按 F12 查看控制台详细信息</span>`;
+  if (!$('btn-retry')) {
+    const btn = document.createElement('button');
+    btn.className = 'btn-retry';
+    btn.id = 'btn-retry';
+    btn.textContent = '重新加载';
+    btn.onclick = () => location.reload();
+    overlay.appendChild(btn);
+  }
+}
+
+/* ============================================================
+ * 启动
+ * ============================================================ */
+async function boot() {
+  window.__twinBooted = true;
+  setProgress(4, '初始化 3D 渲染引擎…');
+
+  // 先把下料机械手的 STL 资产拿下来（571 KB，和主模型比可以忽略）；
+  // 失败不阻塞启动，只是回退成程序化模型。
+  let unloadArmAsset = null;
+  try {
+    unloadArmAsset = await new GLTFLoader().loadAsync(UNLOAD_GLB);
+    window.__unloadArmSTL = true;
+  } catch (err) {
+    console.warn('[Twin] 下料机械手 STL 加载失败，回退到程序化模型：', err);
+    window.__unloadArmSTL = false;
+  }
+
+  const viewer = new TwinViewer($('stage'), { unloadArmAsset });
+  try {
+    viewer.init();
+  } catch (err) {
+    failOverlay('WebGL 初始化失败：' + err.message);
+    return;
+  }
+  window.__twin = viewer;
+
+  // 核显 / 软件渲染：加载低模并直接进入性能模式，避免掉到个位数帧率
+  // 可用 ?q=high / ?q=low 手动强制画质，默认按显卡自动判定
+  const forced = new URLSearchParams(location.search).get('q');
+  const tier = forced === 'high' ? 'high' : forced === 'low' ? 'low' : viewer.hardwareTier();
+  if (tier === 'low') {
+    MODEL_URL = MODEL_LOW;
+    viewer.setLowQuality(true);
+  }
+  setProgress(10, tier === 'low'
+    ? '引擎就绪（检测到集成显卡，已切换轻量模型）…'
+    : '引擎就绪，正在加载孪生模型…');
+
+  try {
+    const stats = await viewer.load(MODEL_URL, {
+      onStage: t => setProgress(Math.max(currentPct, 12), t),
+      onProgress: ratio => {
+        if (ratio < 0) {
+          // 服务器未返回 Content-Length 时按字节数给出估算进度
+          setProgress(Math.min(currentPct + 3, 70), '正在下载模型…');
+        } else {
+          setProgress(12 + ratio * 74, '正在下载并解析模型…');
+        }
+      }
+    });
+
+    setProgress(92, '正在生成部件树…');
+    const parts = buildTree(viewer);
+    await new Promise(r => requestAnimationFrame(r));
+    setProgress(100, '加载完成');
+    setTimeout(() => overlay.classList.add('done'), 220);
+
+    // 顶栏与底部信息
+    $('hud-parts').textContent = stats.parts;
+    $('hud-tris').textContent = (stats.triangles / 10000).toFixed(0) + '万';
+    $('tree-stat').textContent = `${stats.parts} 个部件 · ${stats.triangles.toLocaleString()} 三角面`;
+    $('pf-count').textContent = `${stats.parts} / ${stats.materials}`;
+    if (stats.size) {
+      $('pf-size').textContent = stats.size.map(v => v.toFixed(2)).join(' × ') + ' m';
+    }
+    $('pf-model').textContent = MODEL_URL.split('/').pop();
+    $('pf-time').textContent = ((performance.now() - START) / 1000).toFixed(2) + ' s';
+
+    // 遥测
+    const telemetry = new Telemetry({
+      jointGrid: $('joint-grid'),
+      sensorList: $('sensor-list'),
+      logEl: $('log'),
+      kpiOee: $('kpi-oee'),
+      kpiCycle: $('kpi-cycle'),
+      kpiAlarm: $('kpi-alarm'),
+      chart: $('vib-chart')
+    });
+    telemetry.start();
+    window.__telemetry = telemetry;
+
+    // 第 38 轮：实时订单按工艺流程流转（每 100ms 推进，播放动画时与动作相位严格同步）
+    const orders = new OrderFlow(viewer, telemetry, {
+      card: $('order-card'),
+      pill: $('order-pill'),
+      pillTxt: $('order-pill-txt'),
+    });
+    orders.start();
+    window.__orders = orders;
+    telemetry.log('info', `MES 订单下达：${orders.current.id} · ${orders.current.model} × ${orders.current.qty} 件`);
+
+    // 把孪生模型里的真实关节姿态喂给遥测面板（每 120ms 同步一次）
+    setInterval(() => {
+      if (viewer.readJointAngles) telemetry.realJoints = viewer.readJointAngles();
+    }, 120);
+
+    bindToolbar(viewer, telemetry);
+    bindInfoCard(viewer);
+    viewer.onSelect = mesh => {
+      $('hud-sel').textContent = mesh ? mesh.name : '无';
+      document.querySelectorAll('.leaf.is-active').forEach(el => el.classList.remove('is-active'));
+      if (mesh) {
+        const leaf = document.querySelector(`.leaf[data-name="${mesh.name}"]`);
+        if (leaf) leaf.classList.add('is-active');
+        showInfo(viewer, mesh);
+      } else {
+        $('card-info').classList.remove('show');
+      }
+    };
+    viewer.onFps = fps => {
+      $('hud-fps').textContent = fps + ' fps';
+      // 自适应画质：连续 3 秒低于 26fps 自动降级一次
+      fpsSamples.push(fps);
+      if (fpsSamples.length > 3) fpsSamples.shift();
+      if (!qualityDowngraded && fpsSamples.length === 3 && fpsSamples.every(f => f < 26)) {
+        qualityDowngraded = true;
+        viewer.setLowQuality(true);
+        telemetry.log('info', '检测到帧率偏低，已自动切换至性能模式（关闭阴影）');
+      }
+    };
+    window.__parts = parts;
+
+  } catch (err) {
+    window.__lastErr = err;                       // QA：便于 puppeteer 取完整栈
+    console.error('[Twin] 模型加载失败', err);
+    failOverlay('模型加载失败：' + (err && err.message ? err.message : '未知错误'));
+  }
+}
+const START = performance.now();
+
+/* ============================================================
+ * 部件树
+ * ============================================================ */
+function groupOf(name) {
+  const n = String(name || '');
+  if (n.startsWith('机械臂_') || n.startsWith('补_夹爪') || n.startsWith('关节_') || n.startsWith('IRB_')) return '机械臂本体';
+  if (n.startsWith('工件_')) return '工件';
+  return '工作台结构';
+}
+
+function buildTree(viewer) {
+  const tree = $('tree');
+  tree.innerHTML = '';
+
+  const parts = viewer.meshes.map(m => {
+    const info = viewer.measure(m);
+    info.mesh = m;
+    // 按命名前缀归类（模型里每块都带部位前缀，比按高度猜准确）：
+    //   机械臂_* / 补_夹爪_* / 关节_* / IRB_*（第 37 轮重建的手臂外形）-> 机械臂本体
+    //   工件_*                        -> 工件
+    //   工作台_* / 补_三色灯_*         -> 工作台结构
+    info.group = groupOf(info.name);
+    info.cn = (m.userData && m.userData.cn) || '';
+    return info;
+  });
+
+  // 分组排序：机械臂从上到下，工作台从下到上
+  const groups = { '机械臂本体': [], '工件': [], '工作台结构': [] };
+  parts.forEach(p => groups[p.group].push(p));
+  groups['机械臂本体'].sort((a, b) => b.centerY - a.centerY);
+  groups['工件'].sort((a, b) => b.centerY - a.centerY);
+  groups['工作台结构'].sort((a, b) => a.centerY - b.centerY);
+
+  Object.entries(groups).forEach(([gname, list]) => {
+    if (!list.length) return;
+    const g = document.createElement('div');
+    g.className = 'group';
+    const head = document.createElement('div');
+    head.className = 'group-head';
+    head.innerHTML = `<span class="caret">▾</span><span>${gname}</span><span class="count">${list.length}</span>`;
+    const listEl = document.createElement('div');
+    listEl.className = 'group-list';
+
+    list.forEach((p, i) => {
+      const leaf = document.createElement('div');
+      leaf.className = 'leaf';
+      leaf.dataset.name = p.name;
+      const friendly = `${gname === '机械臂本体' ? '臂' : '台'}-${String(i + 1).padStart(3, '0')}`;
+      leaf.textContent = p.cn || (String(p.name || '').replace(/^(机械臂_|工作台_|补_|工件_|关节_)/, '')) || friendly;
+      const s = p.realSize;
+      leaf.title = p.name + (s ? `  ·  ${Math.round(s.x*1000)}×${Math.round(s.y*1000)}×${Math.round(s.z*1000)} mm` : '');
+      leaf.onclick = () => { viewer.select(p.mesh); viewer.focusOn(p.mesh); };
+      listEl.appendChild(leaf);
+    });
+
+    head.onclick = () => {
+      head.classList.toggle('collapsed');
+      listEl.classList.toggle('hidden');
+    };
+    g.appendChild(head);
+    g.appendChild(listEl);
+    tree.appendChild(g);
+  });
+
+  // 搜索过滤
+  const search = $('tree-search');
+  search.oninput = () => {
+    const q = search.value.trim().toLowerCase();
+    document.querySelectorAll('.group').forEach(g => {
+      let visible = 0;
+      g.querySelectorAll('.leaf').forEach(leaf => {
+        const hit = !q || leaf.dataset.name.toLowerCase().includes(q) || leaf.textContent.includes(q);
+        leaf.style.display = hit ? '' : 'none';
+        if (hit) visible++;
+      });
+      g.style.display = visible ? '' : 'none';
+      if (q && visible) {
+        g.querySelector('.group-list').classList.remove('hidden');
+        g.querySelector('.group-head').classList.remove('collapsed');
+      }
+    });
+  };
+
+  return parts;
+}
+
+/* ============================================================
+ * 部件信息卡
+ * ============================================================ */
+function showInfo(viewer, mesh) {
+  const info = viewer.measure(mesh);
+  const card = $('card-info');
+  card.classList.add('show');
+  $('info-name').textContent = mesh.userData.cn || mesh.name;   // 有中文名就显示中文名
+  $('info-tris').textContent = info.triangles.toLocaleString();
+  $('info-mat').textContent = info.material;
+  $('info-size').textContent = info.size;
+}
+
+function bindInfoCard(viewer) {
+  $('info-close').onclick = () => viewer.clearSelection();
+}
+
+/* ============================================================
+ * 工具栏
+ * ============================================================ */
+function bindToolbar(viewer, telemetry) {
+  $('btn-reset').onclick = () => { viewer.clearSelection(); viewer.overviewView(); };
+  $('btn-focus').onclick = () => { viewer.clearSelection(); viewer.resetView(); };
+  $('btn-clear').onclick = () => viewer.clearSelection();
+
+  let wire = false;
+  $('btn-wire').onclick = e => {
+    wire = viewer.toggleWireframe();
+    e.currentTarget.classList.toggle('on', wire);
+  };
+  let rot = false;
+  $('btn-rotate').onclick = e => {
+    rot = !rot;
+    viewer.setAutoRotate(rot);
+    e.currentTarget.classList.toggle('on', rot);
+  };
+
+  // 机械臂部件标注开关
+  $('btn-label').onclick = e => {
+    const on = viewer.toggleLabels();
+    e.currentTarget.classList.toggle('on', on);
+  };
+
+  // 动作演示
+  const btnPlay = $('btn-play');
+  if (!viewer.animations || !viewer.animations.length) {
+    btnPlay.disabled = true;
+    btnPlay.textContent = '无动作数据';
+  } else {
+    btnPlay.onclick = () => {
+      const on = viewer.setAnimationPlaying(!viewer.animPlaying);
+      btnPlay.textContent = on ? '⏸ 暂停动作' : '▶ 动作演示';
+      btnPlay.classList.toggle('on', on);
+      telemetry.log('info', on ? '机械臂取放循环开始运行' : '机械臂动作已暂停');
+    };
+  }
+  const speeds = [0.5, 1, 1.5, 2];
+  let si = 1;
+  $('btn-speed').onclick = e => {
+    si = (si + 1) % speeds.length;
+    viewer.setAnimationSpeed(speeds[si]);
+    e.currentTarget.textContent = `速度 ${speeds[si].toFixed(1)}×`;
+  };
+}
+
+/* ============================================================
+ * 时钟
+ * ============================================================ */
+setInterval(() => {
+  $('clock').textContent = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+}, 500);
+
+/* 全局异常兜底，避免只能看到 0% 卡死 */
+window.addEventListener('error', e => {
+  if (overlay.classList.contains('done')) return;
+  if (e.target && e.target.tagName === 'SCRIPT') {
+    failOverlay('脚本加载失败：' + (e.target.src || ''));
+  }
+});
+window.addEventListener('unhandledrejection', e => {
+  if (overlay.classList.contains('done')) return;
+  failOverlay('运行异常：' + (e.reason && e.reason.message ? e.reason.message : e.reason));
+});
+
+boot();
+
+/* 资料中心：与 3D 初始化互不阻塞，索引/文档读取失败也不影响主界面 */
+initDocs().catch(err => console.warn('[资料中心] 初始化失败：', err));

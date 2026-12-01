@@ -1,0 +1,146 @@
+[
+ {
+  "name": "工作台_工装35",
+  "mesh": true,
+  "visible": false,
+  "parent": "Scene",
+  "scaleWorld": [
+   2.386017,
+   2.386017,
+   2.386017
+  ],
+  "attrs": [
+   "position",
+   "normal"
+  ],
+  "verts": 12752,
+  "indexed": true,
+  "bbox": {
+   "min": [
+    -2.778,
+    1.65,
+    -0.979
+   ],
+   "max": [
+    -2.273,
+    2.037,
+    -0.788
+   ],
+   "size": [
+    0.505,
+    0.387,
+    0.191
+   ],
+   "center": [
+    -2.525,
+    1.844,
+    -0.883
+   ]
+  },
+  "mat": {
+   "name": "新_深灰件",
+   "color": "#61666c",
+   "rough": 0.5199999809265137,
+   "metal": 0.20000000298023224,
+   "map": false,
+   "noBatch": false,
+   "cn": ""
+  }
+ },
+ {
+  "name": "工作台_工装36",
+  "mesh": true,
+  "visible": false,
+  "parent": "Scene",
+  "scaleWorld": [
+   2.386017,
+   2.386017,
+   2.386017
+  ],
+  "attrs": [
+   "position",
+   "normal"
+  ],
+  "verts": 12553,
+  "indexed": true,
+  "bbox": {
+   "min": [
+    -2.778,
+    1.65,
+    -0.734
+   ],
+   "max": [
+    -2.273,
+    2.037,
+    -0.543
+   ],
+   "size": [
+    0.505,
+    0.387,
+    0.191
+   ],
+   "center": [
+    -2.525,
+    1.844,
+    -0.639
+   ]
+  },
+  "mat": {
+   "name": "新_深灰件",
+   "color": "#61666c",
+   "rough": 0.5199999809265137,
+   "metal": 0.20000000298023224,
+   "map": false,
+   "noBatch": false,
+   "cn": ""
+  }
+ },
+ {
+  "name": "工作台_工装37",
+  "mesh": true,
+  "visible": false,
+  "parent": "Scene",
+  "scaleWorld": [
+   2.386017,
+   2.386017,
+   2.386017
+  ],
+  "attrs": [
+   "position",
+   "normal"
+  ],
+  "verts": 12250,
+  "indexed": true,
+  "bbox": {
+   "min": [
+    -2.778,
+    1.65,
+    -0.499
+   ],
+   "max": [
+    -2.273,
+    2.037,
+    -0.308
+   ],
+   "size": [
+    0.505,
+    0.387,
+    0.191
+   ],
+   "center": [
+    -2.525,
+    1.844,
+    -0.404
+   ]
+  },
+  "mat": {
+   "name": "新_深灰件",
+   "color": "#61666c",
+   "rough": 0.5199999809265137,
+   "metal": 0.20000000298023224,
+   "map": false,
+   "noBatch": false,
+   "cn": ""
+  }
+ }
+]

@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>原始 GLB 查看器</title>
+<style>
+  html,body{margin:0;height:100%;background:#0d1117;overflow:hidden}
+  #hud{position:fixed;left:8px;top:8px;color:#9fb3c8;font:12px/1.5 Consolas,monospace;z-index:9}
+</style>
+<script type="importmap">
+{ "imports": { "three": "../../lib/three.module.min.js", "three/addons/": "../../lib/jsm/" } }
+</script>
+</head>
+<body>
+<div id="hud">loading…</div>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+
+const q = new URLSearchParams(location.search);
+const num = (k, d) => (q.has(k) ? parseFloat(q.get(k)) : d);
+const CAM = [num('cx', 1.62), num('cy', 1.52), num('cz', 1.50)];
+const TGT = [num('tx', 1.12), num('ty', 0.90), num('tz', 2.085)];
+const FOV = num('fov', 36);
+const CLIP = q.get('clip');   // "x0,x1,y0,y1,z0,z1"
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(1);
+renderer.setSize(innerWidth, innerHeight);
+renderer.setClearColor(0x0d1117, 1);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.add(new THREE.HemisphereLight(0xdfe8f5, 0x2a3038, 1.35));
+const d1 = new THREE.DirectionalLight(0xffffff, 1.6); d1.position.set(2.4, 4.2, 1.6); scene.add(d1);
+const d2 = new THREE.DirectionalLight(0xbfd4ea, 0.75); d2.position.set(-2.2, 2.6, 3.2); scene.add(d2);
+
+const camera = new THREE.PerspectiveCamera(FOV, innerWidth / innerHeight, 0.004, 60);
+camera.position.set(...CAM);
+camera.lookAt(...TGT);
+
+if (CLIP) {
+  const [x0, x1, y0, y1, z0, z1] = CLIP.split(',').map(Number);
+  const P = (n, c) => new THREE.Plane(new THREE.Vector3(...n), c);
+  renderer.clippingPlanes = [
+    P([1, 0, 0], -x0), P([-1, 0, 0], x1),
+    P([0, 1, 0], -y0), P([0, -1, 0], y1),
+    P([0, 0, 1], -z0), P([0, 0, -1], z1),
+  ];
+  renderer.localClippingEnabled = true;
+}
+
+const draco = new DRACOLoader();
+draco.setDecoderPath('../../lib/draco/');
+const loader = new GLTFLoader();
+loader.setDRACOLoader(draco);
+
+window.__done = false;
+loader.load('../../models/bench_anim_draco.glb', (gltf) => {
+  const root = gltf.scene;
+  scene.add(root);
+  root.updateMatrixWorld(true);
+  // 统计：列出所有 mesh 名字 + 世界包围盒（写到 window.__parts）
+  const mm = n => Math.round(n * 1000);
+  const parts = [];
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    const bx = new THREE.Box3().setFromObject(o);
+    if (bx.isEmpty()) return;
+    parts.push({ n: o.name, y: [mm(bx.min.y), mm(bx.max.y)], x: [mm(bx.min.x), mm(bx.max.x)], z: [mm(bx.min.z), mm(bx.max.z)] });
+  });
+  window.__parts = parts;
+  window.__done = true;
+  document.getElementById('hud').textContent = 'meshes ' + parts.length + '  cam ' + CAM.join(',') + ' → ' + TGT.join(',');
+}, undefined, (e) => {
+  document.getElementById('hud').textContent = 'ERROR ' + e;
+  window.__err = String(e);
+});
+
+function loop() { renderer.render(scene, camera); requestAnimationFrame(loop); }
+loop();
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>

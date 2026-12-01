@@ -1,0 +1,12 @@
+t=0 seg=0 active=true held=false box=(0.910,2.067,0.052) grip=(-0.267,2.834,0.373) vis=true
+t=0.69 seg=0 active=true held=false box=(0.910,2.067,0.052) grip=(0.213,2.689,0.472) vis=true
+t=0.37 seg=1 active=true held=false box=(0.910,2.067,0.052) grip=(0.907,2.206,0.050) vis=true
+t=0.3 seg=2 active=true held=true box=(0.909,2.137,0.050) grip=(0.909,2.137,0.050) vis=true
+t=0.19 seg=3 active=true held=true box=(0.903,2.304,0.001) grip=(0.903,2.304,0.001) vis=true
+t=1.59 seg=3 active=true held=true box=(0.114,2.445,-1.229) grip=(0.114,2.445,-1.229) vis=true
+t=0.39 seg=5 active=true held=false box=(0.111,2.241,-1.236) grip=(0.106,2.393,-1.238) vis=true
+t=1.05 seg=6 active=true held=false box=(0.111,2.241,-1.236) grip=(0.236,2.737,0.166) vis=true
+t=0 seg=7 active=false held=false box=(0.111,2.241,-1.236) grip=(-0.267,2.834,0.373) vis=false
+t=0 seg=7 active=false held=false box=(0.111,2.241,-1.236) grip=(-0.267,2.834,0.373) vis=false
+t=0 seg=7 active=false held=false box=(0.111,2.241,-1.236) grip=(-0.267,2.834,0.373) vis=false
+t=0 seg=7 active=false held=false box=(0.111,2.241,-1.236) grip=(-0.267,2.834,0.373) vis=false
