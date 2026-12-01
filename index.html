@@ -188,7 +188,7 @@
   var t0 = Date.now();
   var timer = setInterval(function () {
     if (window.__twinBooted) { clearInterval(timer); return; }
-    if (Date.now() - t0 < 8000) return;
+    if (Date.now() - t0 < 30000) return;
     clearInterval(timer);
     var ov = document.getElementById('overlay');
     if (!ov || ov.classList.contains('done') || ov.classList.contains('error')) return;
