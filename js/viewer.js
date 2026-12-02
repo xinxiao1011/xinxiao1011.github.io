@@ -948,10 +948,13 @@ export class TwinViewer {
     const clock = new THREE.Clock();
     const loop = () => {
       requestAnimationFrame(loop);
-      /* 【第 139 轮】dt 上限 50 ms：标签页切到后台 / 长时间阻塞后，Clock.getDelta() 会返回
+      /* 【第 139 轮】dt 上限：标签页切到后台 / 长时间阻塞后，Clock.getDelta() 会返回
        * 几秒甚至几分钟的差值，直接喂给流程会让机器人「一帧瞬移几个流程」。钳住即可 —
-       * 60 fps 下正常帧 16 ms，碰不到这个上限，观感无变化。 */
-      const dt = Math.min(clock.getDelta(), 0.05);
+       * 60 fps 下正常帧 16 ms，碰不到上限。
+       * 【第 182 轮】上限由 50 ms 放宽到 120 ms：5× 时每帧要多算 3~5 个子步，帧率偏低的
+       * 机器上帧时长会超过 50 ms，被钳掉后实际倍速会掉到 ~4.8×。120 ms 下 8 fps 以上都
+       * 不丢时间，仍能挡住「切后台回来瞬移」。 */
+      const dt = Math.min(clock.getDelta(), 0.12);
       if (this.mixer) this.mixer.update(dt);
       /* 第 1 帧 mixer 会把 RIG_J1~J6 写回 GLB 烘焙的旧姿态（t=0），所以零位要在这之后补一次，
        * 否则打开页面看到的还是「大臂小臂夹成锐角」的旧斜姿（见 FlowAction.applyRest）。
