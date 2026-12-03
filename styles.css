@@ -884,3 +884,155 @@ body{
 .mon-fault .fs.open{color:var(--red);background:rgba(248,113,113,.14);border:1px solid rgba(248,113,113,.4)}
 .mon-fault .fs.done{color:var(--green);background:rgba(52,211,153,.12);border:1px solid rgba(52,211,153,.35)}
 .mon-fault .fw{color:var(--dim);flex:0 0 auto;font-family:var(--mono);white-space:nowrap}
+
+/* ============================================================
+ * 通信配置（第 185 轮）：OPC UA 虚拟数据源 —— 连接配置 / 全量点位 / 采集统计
+ * 视觉沿用监控看板（深底 + 青边 + 等宽数字）
+ * ============================================================ */
+.commsdrawer{
+  position:fixed;inset:0;z-index:212;display:none;padding:30px 3.2vw;
+  background:rgba(4,10,20,.66);backdrop-filter:blur(3px);
+}
+.commsdrawer.is-open{display:block;animation:docIn .16s ease-out}
+.commsdrawer-panel{
+  width:100%;height:100%;display:flex;flex-direction:column;overflow:hidden;
+  background:linear-gradient(180deg,rgba(13,24,42,.985),rgba(9,17,31,.985));
+  border:1px solid rgba(34,211,238,.26);border-radius:12px;
+  box-shadow:0 24px 70px rgba(0,0,0,.62),0 0 0 1px rgba(34,211,238,.08);
+}
+.commsbar{
+  flex:0 0 auto;display:flex;align-items:center;gap:14px;padding:10px 14px;
+  border-bottom:1px solid var(--border);
+  background:linear-gradient(90deg,rgba(8,17,32,.9),rgba(15,30,55,.7));
+}
+.commsbar-t{display:flex;align-items:baseline;gap:9px;white-space:nowrap}
+.commsbar-t b{font-size:14px;letter-spacing:1.4px;color:var(--cyan)}
+.commsbar-t span{font-size:10.5px;color:var(--dim);font-family:var(--mono)}
+.comms-state{
+  margin-left:auto;display:flex;align-items:center;gap:7px;padding:4px 10px;border-radius:20px;
+  font-size:11px;font-family:var(--mono);color:var(--dim);
+  border:1px solid var(--border);background:rgba(255,255,255,.03);
+}
+.comms-state .cdot{width:7px;height:7px;border-radius:50%;background:var(--dim);flex:0 0 auto}
+.comms-state.is-connecting{color:var(--amber);border-color:rgba(251,191,36,.45);background:rgba(251,191,36,.08)}
+.comms-state.is-connecting .cdot{background:var(--amber);animation:commBlink .9s ease-in-out infinite}
+.comms-state.is-connected{color:var(--green);border-color:rgba(52,211,153,.45);background:rgba(52,211,153,.08)}
+.comms-state.is-connected .cdot{background:var(--green);box-shadow:0 0 8px rgba(52,211,153,.8)}
+.comms-state.is-fault{color:var(--red);border-color:rgba(248,113,113,.45);background:rgba(248,113,113,.08)}
+.comms-state.is-fault .cdot{background:var(--red)}
+@keyframes commBlink{0%,100%{opacity:1}50%{opacity:.28}}
+#comms-close{
+  width:28px;height:28px;border-radius:6px;cursor:pointer;flex:0 0 auto;
+  background:rgba(255,255,255,.05);border:1px solid var(--border);
+  color:var(--dim);font-size:13px;line-height:1;
+}
+#comms-close:hover{color:var(--red);border-color:rgba(248,113,113,.5)}
+
+.commsbody{
+  flex:1;min-height:0;display:grid;gap:12px;padding:12px;
+  grid-template-columns:296px minmax(0,1fr) 300px;
+}
+.commcard{
+  display:flex;flex-direction:column;min-height:0;padding:12px 14px;border-radius:8px;
+  background:rgba(255,255,255,.022);border:1px solid rgba(56,189,248,.12);
+}
+.commcard h3{
+  margin:0 0 9px;font-size:12px;font-weight:500;letter-spacing:.8px;color:var(--cyan);
+  display:flex;align-items:center;gap:7px;flex:0 0 auto;
+}
+.commcard h3::before{content:"";width:3px;height:11px;background:var(--cyan);border-radius:2px}
+.commhint{font-size:9.5px;color:var(--dim);font-family:var(--mono);font-weight:400}
+
+/* --- 连接配置 --- */
+.comm-field{display:block;margin-bottom:9px}
+.comm-field>span{display:block;font-size:9.5px;color:var(--dim);letter-spacing:.6px;margin-bottom:3px}
+.comm-field input,.comm-field select{
+  width:100%;height:27px;padding:0 8px;border-radius:5px;font-family:var(--mono);font-size:11px;
+  color:var(--text);background:rgba(0,0,0,.34);border:1px solid var(--border);outline:none;
+}
+.comm-field input:focus,.comm-field select:focus{border-color:rgba(34,211,238,.55)}
+.comm-field--user[hidden]{display:none}
+.comm-btn{
+  width:100%;height:30px;margin-top:2px;border-radius:6px;cursor:pointer;
+  font-size:11.5px;letter-spacing:1.2px;color:#04222b;font-weight:600;
+  background:linear-gradient(180deg,#67e8f9,#22d3ee);border:1px solid #22d3ee;
+}
+.comm-btn:hover{filter:brightness(1.08)}
+.comm-btn.is-on{background:linear-gradient(180deg,#fca5a5,#ef4444);border-color:#ef4444;color:#2b0505}
+.comm-session{
+  margin-top:10px;padding-top:9px;border-top:1px dashed rgba(56,189,248,.16);
+  font-family:var(--mono);font-size:10px;line-height:1.75;color:var(--dim);
+}
+.comm-session b{color:var(--text);font-weight:400}
+.comm-session .ok{color:var(--green)}
+.comm-session .warn{color:var(--amber)}
+/* 第 186 轮：强制 IO（安全光幕遮挡）开关 */
+.comm-force{
+  display:flex;align-items:center;gap:7px;margin-top:9px;padding:7px 9px;border-radius:6px;
+  background:rgba(255,255,255,.03);border:1px solid var(--border);cursor:pointer;user-select:none;
+}
+.comm-force:hover{border-color:rgba(251,191,36,.45)}
+.comm-force input{width:13px;height:13px;accent-color:#f59e0b;cursor:pointer;flex:0 0 auto}
+.comm-force span{flex:1;min-width:0;font-size:10.5px;color:var(--dim);white-space:nowrap}
+.comm-force-tip{font-family:var(--mono);font-size:8.5px;font-weight:400;color:var(--green);white-space:nowrap}
+.comm-force-tip.is-on{color:var(--red)}
+
+/* --- 数据点表 --- */
+.commcard--pts{overflow:hidden}
+.commtable-head,.commrow{
+  display:grid;grid-template-columns:minmax(0,246px) 104px 52px 86px 100px;
+  gap:8px;align-items:center;
+}
+.commtable-head{
+  flex:0 0 auto;padding:5px 8px;font-size:9px;letter-spacing:.6px;color:var(--dim);
+  border-bottom:1px solid rgba(56,189,248,.16);
+}
+.commtable{flex:1;min-height:0;overflow-y:auto;padding:2px 0}
+.commgroup{
+  position:sticky;top:0;z-index:1;padding:5px 8px;margin-top:2px;
+  font-size:9.5px;letter-spacing:.9px;color:var(--cyan);
+  background:linear-gradient(90deg,rgba(13,24,42,.98),rgba(13,24,42,.88));
+  border-bottom:1px solid rgba(56,189,248,.10);
+}
+.commrow{padding:4px 8px;border-radius:4px;font-size:10.5px}
+.commrow:nth-child(even){background:rgba(255,255,255,.014)}
+.commrow .cn{min-width:0;display:flex;flex-direction:column;gap:1px}
+.commrow .cn b{font-weight:400;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.commrow .cn i{font-style:normal;font-size:8.5px;color:var(--dim);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.commrow .cv{font-family:var(--mono);font-size:11.5px;color:var(--cyan);text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.commrow.is-str .cv{text-align:left;color:var(--text);font-size:11px;font-family:inherit}
+.commrow .cu{font-family:var(--mono);font-size:9.5px;color:var(--dim)}
+.commrow .cq{font-family:var(--mono);font-size:9px;padding:1px 0;text-align:center;border-radius:3px}
+.commrow .cq.good{color:rgba(148,163,184,.9);background:rgba(255,255,255,.035)}
+.commrow .cq.uncertain{color:var(--amber);background:rgba(251,191,36,.10)}
+.commrow .cq.bad{color:var(--red);background:rgba(248,113,113,.10)}
+.commrow .cts{font-family:var(--mono);font-size:9px;color:var(--dim);text-align:right;white-space:nowrap}
+.commrow.is-alarm .cv{color:var(--red)}
+.commrow.is-alarm .cn b{color:#fca5a5}
+
+/* --- 日志 / 统计 --- */
+.commcard--log{overflow:hidden}
+.commlog{flex:1;min-height:0;overflow-y:auto;font-family:var(--mono);font-size:9.5px;line-height:1.7;color:var(--dim)}
+.commlog .ln{display:flex;gap:6px;padding:1px 0}
+.commlog .lt{color:rgba(148,163,184,.75);flex:0 0 auto}
+.commlog .lm{flex:1;min-width:0;word-break:break-word}
+.commlog .ln.ok .lm{color:var(--green)}
+.commlog .ln.warn .lm{color:var(--amber)}
+.commlog .ln.err .lm{color:var(--red)}
+.commstats-h{margin-top:10px !important}
+.commstats{
+  flex:0 0 auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;
+  padding-top:8px;border-top:1px dashed rgba(56,189,248,.16);
+}
+.commstat{padding:6px 8px;border-radius:5px;background:rgba(255,255,255,.028);border:1px solid rgba(56,189,248,.08)}
+.commstat .kv{font-family:var(--mono);font-size:13px;color:var(--cyan)}
+.commstat .kn{font-size:9px;color:var(--dim);margin-top:1px}
+
+@media (max-width:1240px){
+  .commsbody{grid-template-columns:1fr;grid-auto-rows:auto}
+  .commcard--pts{min-height:320px}
+  .commcard--log{min-height:200px}
+}.commns{flex:0 0 auto;font-family:var(--mono);font-size:9px;line-height:1.7;color:var(--dim)}
+.commns-row{display:flex;gap:8px}
+.commns-row b{color:var(--cyan);font-weight:400;flex:0 0 30px}
+.commns-row span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
