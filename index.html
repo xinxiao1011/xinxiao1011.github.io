@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>芯片实验工作台 · 数字孪生平台</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1626'/%3E%3Cpath d='M16 6v20M6 16h20' stroke='%2322d3ee' stroke-width='2.4' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='16' r='3.4' fill='%2322d3ee'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="https://fastly.jsdelivr.net/gh/xinxiao1011/xinxiao1011.github.io@15db011c17fdb84673406bcb4db7674af214e002/styles.css">
+<link rel="stylesheet" href="https://fastly.jsdelivr.net/gh/xinxiao1011/xinxiao1011.github.io@759c17c3fb140751852171feeb972ec496395bed/styles.css">
 </head>
 <body>
 <!-- 第 152 轮：左右两栏默认收起，只留贴边把手；点把手才拉出抽屉。
@@ -78,6 +78,7 @@
       </div>
       <button class="tbtn on" id="btn-label" title="显示 / 隐藏 3D 部件标签">标签</button>
       <button class="tbtn" id="btn-monitor" title="监控看板：工位状态 / 生产节拍 / 故障台帐">▤ 监控看板</button>
+      <button class="tbtn" id="btn-comms" title="通信配置：OPC UA 连接 / 订阅 / 全量数据点采集">⚙ 通信配置</button>
       <button class="tbtn tbtn--estop" id="btn-estop" title="急停：立即冻结流程；再次点击复位">⏻ 急停</button>
     </div>
   </main>
@@ -199,6 +200,70 @@
   </div>
 </div>
 
+<!-- ================= 通信配置（第 185 轮，默认关闭） ================= -->
+<div class="commsdrawer" id="comms-drawer">
+  <div class="commsdrawer-panel">
+    <header class="commsbar">
+      <div class="commsbar-t"><b>通信配置</b><span>OPC UA · 订阅采集 · 虚拟数据源</span></div>
+      <div class="comms-state" id="comms-state"><i class="cdot"></i><span id="comms-state-txt">未连接</span></div>
+      <button id="comms-close" title="关闭（Esc）">✕</button>
+    </header>
+    <div class="commsbody">
+      <section class="commcard commcard--cfg">
+        <h3>连接配置</h3>
+        <label class="comm-field"><span>Endpoint</span>
+          <input id="comms-endpoint" value="opc.tcp://192.168.1.10:4840" spellcheck="false" autocomplete="off">
+        </label>
+        <label class="comm-field"><span>安全策略</span>
+          <select id="comms-security">
+            <option value="None" selected>None</option>
+            <option value="Basic256Sha256">Basic256Sha256（Sign&amp;Encrypt）</option>
+            <option value="Aes256Sha256RsaPss">Aes256Sha256RsaPss</option>
+          </select>
+        </label>
+        <label class="comm-field"><span>认证方式</span>
+          <select id="comms-auth">
+            <option value="anon" selected>匿名</option>
+            <option value="user">用户名 / 密码</option>
+          </select>
+        </label>
+        <div class="comm-field comm-field--user" id="comms-user-wrap" hidden>
+          <span>凭据</span>
+          <input id="comms-user" value="operator" spellcheck="false" autocomplete="off">
+        </div>
+        <button class="comm-btn" id="comms-connect">连接</button>
+        <label class="comm-force" title="工业调试用的 IO 强制：强制安全光幕遮挡信号，验证安全联锁与报警链路（3D 报警灯同步亮）">
+          <input type="checkbox" id="comms-force-lc">
+          <span>强制遮挡（Force IO）</span>
+          <b class="comm-force-tip" id="comms-force-tip">正常 · OSSD ON</b>
+        </label>
+        <div class="comm-session" id="comms-session"></div>
+      </section>
+
+      <section class="commcard commcard--pts">
+        <h3>全量数据点 <span class="commhint" id="comms-count">—</span></h3>
+        <div class="commtable-head">
+          <span>监控项 / NodeId</span><span>值</span><span>单位</span><span>质量</span><span>源时间戳</span>
+        </div>
+        <div class="commtable" id="comms-points"></div>
+      </section>
+
+      <section class="commcard commcard--log">
+        <h3>通信日志</h3>
+        <div class="commlog" id="comms-log"></div>
+        <h3 class="commstats-h">命名空间表</h3>
+        <div class="commns">
+          <div class="commns-row"><b>ns=0</b><span>http://opcfoundation.org/UA/</span></div>
+          <div class="commns-row"><b>ns=1</b><span>urn:xinxiao:digital-twin</span></div>
+          <div class="commns-row"><b>ns=2</b><span>urn:siemens:s7-1200:twin</span></div>
+        </div>
+        <h3 class="commstats-h">采集统计</h3>
+        <div class="commstats" id="comms-stats"></div>
+      </section>
+    </div>
+  </div>
+</div>
+
 <!-- 第 183 轮：线上资源走 jsDelivr（fastly 节点）—— GitHub Pages 跨境带宽实测只有 ~10 KB/s，
      而 jsDelivr 同一份文件能到 0.7–1.8 MB/s。HTML 仍由 GitHub Pages 提供（10 KB），
      脚本/样式/three.js/模型/Draco 解码器全部从 CDN 取；本地 serve.js 会自动把这些绝对地址
@@ -206,8 +271,8 @@
 <script type="importmap">
 {
   "imports": {
-    "three": "https://fastly.jsdelivr.net/gh/xinxiao1011/xinxiao1011.github.io@15db011c17fdb84673406bcb4db7674af214e002/lib/three.module.min.js",
-    "three/addons/": "https://fastly.jsdelivr.net/gh/xinxiao1011/xinxiao1011.github.io@15db011c17fdb84673406bcb4db7674af214e002/lib/jsm/"
+    "three": "https://fastly.jsdelivr.net/gh/xinxiao1011/xinxiao1011.github.io@759c17c3fb140751852171feeb972ec496395bed/lib/three.module.min.js",
+    "three/addons/": "https://fastly.jsdelivr.net/gh/xinxiao1011/xinxiao1011.github.io@759c17c3fb140751852171feeb972ec496395bed/lib/jsm/"
   }
 }
 </script>
@@ -216,7 +281,7 @@
    这里改成动态 import + 失败整页重试（最多 3 次）：reload 后浏览器会用缓存里已成功的文件，
    只重新拉失败的几个，通常一次就恢复。 */
 (function () {
-  var CDN = 'https://fastly.jsdelivr.net/gh/xinxiao1011/xinxiao1011.github.io@15db011c17fdb84673406bcb4db7674af214e002/';
+  var CDN = 'https://fastly.jsdelivr.net/gh/xinxiao1011/xinxiao1011.github.io@759c17c3fb140751852171feeb972ec496395bed/';
   var KEY = '__cdnRetry';
   var n = parseInt(sessionStorage.getItem(KEY) || '0', 10);
   import(CDN + 'js/app.js').then(function () {
