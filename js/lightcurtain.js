@@ -236,21 +236,116 @@ export function buildLightCurtains(viewer, list) {
       parts.forEach(g => g.dispose());
     }
 
-    /* 姿态：局部 +z（感光窗）指向台面中心；壳背面离柱面 STANDOFF，柱面再往外是立柱 */
-    const sx = spec.face === '+x' ? 1 : -1;          // 件体在立柱的哪一侧
-    group.rotation.y = sx > 0 ? Math.PI / 2 : -Math.PI / 2;
-    /* 局部 z = −(30+STANDOFF) 那条线 = 抱柱竖板外表面，要正好落在实测柱面上 */
-    group.position.set(spec.faceX + sx * ((D.DEP / 2 + D.STANDOFF) * MM), BASE_Y, spec.z);
+    /* 姿态：局部 +z（感光窗）朝向「对射的另一只」；壳背面离柱面 STANDOFF。
+     * 第 186 轮扩展：一台设备有四个保护面 —— 前后两面（沿 x 对射）由 A↔C、B↔D 覆盖，
+     * 左右两面（沿 z 对射）必须在同一批立柱上再各装一只，于是 spec 支持两种朝向：
+     *   { faceX, z, face:'+x'|'-x' }  挂在柱的 ±x 面（窗朝 ∓x）
+     *   { x, faceZ, face:'+z'|'-z' }  挂在柱的 ±z 面（窗朝 ∓z）
+     * 两种件体在角柱上相差 90°，互不干涉（实物也是每角一投一受两只）。 */
+    const isZ = (spec.face === '+z' || spec.face === '-z');
+    if (isZ) {
+      const s = spec.face === '+z' ? 1 : -1;         // 件体在立柱的 +z / −z 侧
+      group.rotation.y = s > 0 ? 0 : Math.PI;        // 局部 +z → 世界 ±z
+      group.position.set(spec.x, BASE_Y, spec.faceZ + s * ((D.DEP / 2 + D.STANDOFF) * MM));
+    } else {
+      const sx = spec.face === '+x' ? 1 : -1;        // 件体在立柱的 +x / −x 侧
+      group.rotation.y = sx > 0 ? Math.PI / 2 : -Math.PI / 2;
+      /* 局部 z = −(30+STANDOFF) 那条线 = 抱柱竖板外表面，要正好落在实测柱面上 */
+      group.position.set(spec.faceX + sx * ((D.DEP / 2 + D.STANDOFF) * MM), BASE_Y, spec.z);
+    }
     group.scale.setScalar(MM);
 
     viewer.scene.add(group);           // 世界坐标，不挂 root（root 自带 normalizeScale）
     group.updateMatrixWorld(true);
     for (const m of group.children) viewer.meshes.push(m);
 
-    out.push({ group, tag: spec.tag, meshes: group.children });
+    out.push({ group, tag: spec.tag, meshes: group.children, face: spec.face, ry: group.rotation.y });
   }
 
   console.info('[Twin] 安全光幕 ×' + out.length + ' 装配完成（台面03 四角立柱）：' +
     out.map(o => o.tag + ' @(' + o.group.position.x.toFixed(3) + ', ' + o.group.position.z.toFixed(3) + ')').join(' / '));
   return out;
+}
+
+/**
+ * 【第 186 轮】安全光幕的保护光束（可视化）。
+ * 光幕本体用的是不可见红外，现场看不到光 —— 但孪生里必须能看见「保护区域」，否则
+ * 遮挡/报警这条链路没有视觉承载。设备四面都要有：前后两面沿 x 对射（A↔C、B↔D），
+ * 左右两面沿 z 对射（A↔B、C↔D）。每面在感光窗高度区间（3.00–3.15 m）画 5 条细线 +
+ * 1 片半透明保护面，共用材质：
+ *   正常 → 淡青 0x22d3ee / opacity 0.16（线）、0.035（面），基本隐形
+ *   遮挡 → 亮红 0xff2020 / opacity 0.85（线）、0.28（面），一眼能看出被挡
+ * 材质由 viewer 持有并在 setLightCurtainOccluded() 里改色，避免每帧重建。
+ */
+export function buildLightCurtainBeams(viewer, curtains) {
+  /* 按「对射面」配对：先按朝向把光幕分成两类 —— 窗朝 ±x 的（ry≈±π/2）只能沿 x 对射，
+   * 窗朝 ±z 的（ry≈0/π）只能沿 z 对射；再在同类里按垂直于光路的坐标分组。
+   * 这样不会把「前后两根柱上同 x 的两只」误当成一对。 */
+  const pairs = [];
+  const byZ = new Map(), byX = new Map();
+  const key = v => v.toFixed(3);
+  const norm = a => Math.abs(((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2));
+  const isXUnit = c => c.face === '+x' || c.face === '-x';
+  const isZUnit = c => c.face === '+z' || c.face === '-z';
+  for (const c of curtains) {
+    const x = +c.group.position.x.toFixed(3), z = +c.group.position.z.toFixed(3);
+    if (isXUnit(c)) {
+      if (!byZ.has(key(z))) byZ.set(key(z), []);
+      byZ.get(key(z)).push({ c, x });
+    } else if (isZUnit(c)) {
+      if (!byX.has(key(x))) byX.set(key(x), []);
+      byX.get(key(x)).push({ c, z });
+    }
+  }
+  for (const [z, arr] of byZ) {
+    if (arr.length < 2) continue;
+    const xs = arr.map(o => o.x);
+    pairs.push({ axis: 'x', fixed: +z, a: Math.min(...xs), b: Math.max(...xs) });
+  }
+  for (const [x, arr] of byX) {
+    if (arr.length < 2) continue;
+    /* HMI 触摸屏朝向右面（+x，下料机械手/加热台侧）—— 该面不设光幕保护（操作员在那面操作），
+     * 只保留前 / 后 / 左三个保护面。 */
+    if (+x > 0) continue;
+    const zs = arr.map(o => o.z);
+    pairs.push({ axis: 'z', fixed: +x, a: Math.min(...zs), b: Math.max(...zs) });
+  }
+
+  const material = new THREE.LineBasicMaterial({
+    color: 0x22d3ee, transparent: true, opacity: 0.16, depthWrite: false,
+  });
+  /* 保护面：薄薄一层半透明"光墙"，给面积感；遮挡时整片泛红，远景一眼可见 */
+  const planeMat = new THREE.MeshBasicMaterial({
+    color: 0x22d3ee, transparent: true, opacity: 0.035, side: THREE.DoubleSide, depthWrite: false,
+  });
+  const lines = [], planes = [];
+  const Y0 = 3.00, Y1 = 3.15, N = 5;
+  for (const p of pairs) {
+    const len = Math.abs(p.b - p.a);
+    if (len < 0.2) continue;
+    for (let i = 0; i < N; i++) {
+      const y = Y0 + (Y1 - Y0) * (i / (N - 1));
+      const pts = p.axis === 'x'
+        ? [new THREE.Vector3(p.a, y, p.fixed), new THREE.Vector3(p.b, y, p.fixed)]
+        : [new THREE.Vector3(p.fixed, y, p.a), new THREE.Vector3(p.fixed, y, p.b)];
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), material);
+      line.name = '安全光幕 · 保护光束';
+      line.userData.cn = '安全光幕 · 保护光束';
+      viewer.scene.add(line);
+      lines.push(line);
+    }
+    const h = Y1 - Y0;
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(len, h), planeMat);
+    plane.name = '安全光幕 · 保护面';
+    plane.userData.cn = '安全光幕 · 保护面';
+    if (p.axis === 'x') {
+      plane.position.set((p.a + p.b) / 2, (Y0 + Y1) / 2, p.fixed);
+    } else {
+      plane.position.set(p.fixed, (Y0 + Y1) / 2, (p.a + p.b) / 2);
+      plane.rotation.y = Math.PI / 2;            // 面法线转到 ±x，与沿 z 的光路垂直
+    }
+    viewer.scene.add(plane);
+    planes.push(plane);
+  }
+  return { material, planeMat, lines, planes };
 }
