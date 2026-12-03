@@ -482,9 +482,14 @@ async function loadIndex() {
   try {
     IDX = await (await fetch('docs/index.json')).json();
   } catch (e) {
+    /* 第 187 轮：发布版仓库不再携带 docs/（只公开网页本身），索引缺失时直接隐藏入口，
+     * 不让访客点开一个空抽屉。 */
     $('doc-stat').textContent = '索引缺失';
     renderList();
-    console.warn('[资料中心] docs/index.json 读取失败', e);
+    console.warn('[资料中心] docs/index.json 读取失败（发布版未附带 docs/）', e);
+    const btn0 = $('btn-docs');
+    if (btn0) btn0.style.display = 'none';
+    if (opened) setOpen(false);
     return;
   }
   IDX.items.forEach(it => byId.set(it.id, it));
