@@ -14,7 +14,7 @@ import { buildUnloadArm } from './unloadarm.js';
 import { buildUnloadArmSTL } from './unloadarm_stl.js';
 import { buildIRSensors } from './irsensor.js';
 import { buildBlueBrackets } from './bluebracket.js';
-import { buildLightCurtains } from './lightcurtain.js';
+import { buildLightCurtains, buildLightCurtainBeams } from './lightcurtain.js';
 import { buildKaixuan } from './kaixuan.js';
 import { VisionPanel } from './visionpanel.js';
 
@@ -1171,6 +1171,10 @@ export class TwinViewer {
     this.animPlaying = false;
     this.animSpeed = 1;
     this.flowSpeed = 1;        // 第 179 轮：流程速度倍率（底部滑块实时调，见 setFlowSpeed）
+    /* 第 186 轮：安全光幕（安全光栅 ×4）状态 —— 遮挡信号与遮挡计数，供通信面板点位读取 */
+    this.lcOccluded = false;
+    this.lcTripCount = 0;
+    this.lcLastTripAt = 0;
     if (this.animations.length) {
       this.mixer = new THREE.AnimationMixer(root);
       this.mixer.timeScale = 1;
@@ -1322,12 +1326,24 @@ export class TwinViewer {
     // 件体顶比柱顶低 120 mm —— 与实体照「柱顶到件体顶端约 1.5 倍柱宽」一致。
     /* 立柱实测坐标（tools/qa/probe143l.js / probe143m.js 四向射线精测）：
        faceX = 朝台面中心那一面的世界 x；z = 顶面中心 z；顶面 y = 3.3204 */
+    /* 第 186 轮：安全光幕（6 只）—— 前 / 后 / 左三个保护面；
+     * HMI 触摸屏朝向右面（+x，下料机械手/加热台侧），该面不设光幕保护（操作员在那面操作）。
+     *   前 面：A(x) ↔ C(x)  … 沿 x 对射（z = +1.333）
+     *   后 面：B(x) ↔ D(x)  … 沿 x 对射（z = −2.557）
+     *   左 面：C(z) ↔ D(z)  … 沿 z 对射（x ≈ −1.437）
+     * 立柱面坐标：柱中心 ∓ 0.046（与实测 x 内侧面 1.2371 同一规律，T 槽面内缩 46 mm）。 */
     this.lightCurtains = buildLightCurtains(this, [
+      /* 四角各一只（贴在柱的 ±x 面，窗朝台面中心）：A/C 守前面，B/D 守后面 */
       { tag: '立柱 A（右前）', faceX: 1.2371, z: 1.3326, face: '-x' },
       { tag: '立柱 B（右后）', faceX: 1.2371, z: -2.5567, face: '-x' },
       { tag: '立柱 C（左前）', faceX: -1.3908, z: 1.3326, face: '+x' },
       { tag: '立柱 D（左后）', faceX: -1.3908, z: -2.5567, face: '+x' },
+      /* 左面的黄色光栅（贴在柱的 ±z 面，沿 z 对射）；右面（HMI 触摸屏侧）不装 */
+      { tag: '立柱 C（左前）· 左面', x: -1.437, faceZ: 1.2867, face: '-z' },
+      { tag: '立柱 D（左后）· 左面', x: -1.437, faceZ: -2.5108, face: '+z' },
     ]);
+    /* 第 186 轮：安全光幕对射光束（正常淡青 / 遮挡亮红，见 lightcurtain.js） */
+    this.lightCurtainBeams = buildLightCurtainBeams(this, this.lightCurtains);
 
     this.addPartLabel({
       text: '安全光幕', tag: 'LC-1',
@@ -4908,6 +4924,60 @@ export class TwinViewer {
     if (!this.mixer) return;
     this.animActions.forEach(a => { a.time = 0; a.paused = !this.animPlaying; });
     this.mixer.setTime(0);
+  }
+
+  /** 【第 186 轮】安全光幕（安全光栅 ×4）的遮挡状态。
+   *  实体：台面03 四角立柱上的四只黄色安全光幕（见 lightcurtain.js），A/B/C/D 两两对射。
+   *  这里只做两件真实的事：① 报警/运行指示灯改亮度（3D 现场感）；② 记录遮挡次数与时刻
+   *  （供通信配置面板的 LC.TripCount / LC.LastTrip 点位读取）。
+   *  遮挡信号本身由通信面板的「强制 IO」或后续真实网关写入，不在此处伪造。 */
+  setLightCurtainOccluded(on) {
+    const v = !!on;
+    if (v === this.lcOccluded) return v;
+    this.lcOccluded = v;
+    if (v) {
+      this.lcTripCount = (this.lcTripCount || 0) + 1;
+      this.lcLastTripAt = Date.now();
+    }
+    for (const lc of (this.lightCurtains || [])) {
+      for (const m of lc.meshes) {
+        if (/报警指示灯/.test(m.name)) {
+          m.material.emissiveIntensity = v ? 4.2 : 1.4;
+        } else if (/运行指示灯/.test(m.name)) {
+          m.material.emissiveIntensity = v ? 0.12 : 1.6;
+        }
+      }
+    }
+    /* 对射光束 / 保护面：正常淡青几乎隐形，遮挡时整片泛红（远景也能看出保护区被挡） */
+    const lcb = this.lightCurtainBeams;
+    if (lcb) {
+      if (lcb.material) {
+        lcb.material.color.setHex(v ? 0xff2020 : 0x22d3ee);
+        lcb.material.opacity = v ? 0.85 : 0.16;
+      }
+      if (lcb.planeMat) {
+        lcb.planeMat.color.setHex(v ? 0xff2020 : 0x22d3ee);
+        lcb.planeMat.opacity = v ? 0.28 : 0.035;
+      }
+    }
+    return v;
+  }
+
+  /** 安全光幕汇总状态：供监控看板 / 通信面板读取（不复制内部状态） */
+  lightCurtainState() {
+    return {
+      occluded: !!this.lcOccluded,
+      trips: this.lcTripCount || 0,
+      lastTripAt: this.lcLastTripAt || 0,
+      enabled: true,
+      units: (this.lightCurtains || []).map(lc => lc.tag),
+    };
+  }
+
+  /** 安全光栅布局说明（第 186 轮）：6 只，前 / 后 / 左三个保护面；HMI 触摸屏朝向右面，该面不设光幕 */
+  lightCurtainInfo() {
+    const n = (this.lightCurtains || []).length;
+    return '安全光栅 ' + n + ' 只 · 保护面：前 / 后 / 左（HMI 触摸屏朝向右面，右面不设光幕）';
   }
 
   /* ---------- 工艺流程联动（第 38 轮） ----------
