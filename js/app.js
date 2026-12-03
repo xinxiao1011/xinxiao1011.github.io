@@ -3,6 +3,7 @@ import { Telemetry, JOINTS } from './telemetry.js';
 import { OrderFlow } from './orders.js';
 import { initDocs } from './docs.js';
 import { initMonitor } from './monitor.js';
+import { initComms } from './opcuaconfig.js';
 import { initRails } from './rails.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
@@ -164,6 +165,8 @@ async function boot() {
 
     const monitor = initMonitor(viewer);
     bindDocks(viewer, telemetry, monitor);
+    /* 第 185 轮：通信配置（OPC UA 虚拟数据源）—— 点位全部映射自孪生实时状态 */
+    window.__comms = initComms(viewer);
     bindInfoCard(viewer);
     viewer.onSelect = mesh => {
       $('hud-sel').textContent = mesh ? mesh.name : '无';
@@ -315,6 +318,8 @@ function bindDocks(viewer, telemetry, monitor) {
   const fa = () => viewer.flowAction;
   let estop = false;
   let estopItem = null;
+  /* 第 185 轮：把急停状态暴露给通信配置面板（Alarm.EStop 点位读它，不复制状态） */
+  window.__twinUI = { estop: () => estop };
 
   const refreshFlowBtn = () => {
     const st = fa() ? fa().state() : null;
