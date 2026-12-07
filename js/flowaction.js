@@ -408,6 +408,11 @@ const KF4 = {
   beltGrip4:  { j1: 0.8742, j2: 0.9665, j3: -0.2234, j5: 0.8276 }, // 带面抓件（2.0781）
   calibAbove: { j1: 0.6472, j2: 0.2734, j3: 0.0744, j5: 1.2231 },  // 斜台上方（2.230）
   calibMid: { j1: 0.6474, j2: 0.5532, j3: 0.2991, j5: 0.7186 },   // 抬升途经点：离落点 90 mm
+  /* 【第 188 轮】夹取前的「弯臂预对位」：肘（J3）先折起来，爪口退到件的基座侧、略高于件顶，
+   * 再由这一姿态伸臂下压到 calibGrip 对准夹取 —— 用户反馈原来从 calibDrop 直接下插 40 mm、
+   * J3 全程不动，看起来像「直臂硬怼」。此点由 IK 反解（gripPoint 世界坐标残差 0.000 mm）：
+   * 爪口 = calibGrip 爪口沿「朝基座方向」退 240 mm、上方 40 mm。 */
+  calibPre:   { j1: 0.6473, j2: 0.5329, j3: 0.5962, j5: 0.4417 },
   calibDrop:  { j1: 0.6472, j2: 0.6696, j3: 0.3253, j5: 0.5759 },  // 释放位（2.1150）
   calibGrip:  { j1: 0.6474, j2: 0.6999, j3: 0.3240, j5: 0.5469 },  // 抓倾斜件（2.0755）
   chipAbove4: { j1: 1.3265, j2: -0.0482, j3: 0.4288, j5: 1.1902 },  // 芯片上方（2.210）
@@ -652,8 +657,8 @@ const SEGS4 = [
   { pose: KF4.calibDrop,  dur: 1.0,  grip: 1, label: '对准校准斜面' },
   { pose: KF4.calibDrop,  dur: 0.6,  label: '释放·贴向斜面' },        // i=16 松爪 → 贴合动画
   { pose: KF4.calibDrop,  dur: 0.8,  label: '位置校准·贴合定位' },
-  { pose: KF4.calibGrip,  dur: 0.8,  grip: 1, label: '夹取散热器' },
-  { pose: KF4.calibGrip,  dur: 0.4,  grip: 1, label: '夹紧' },         // i=19 夹持跟随
+  { pose: KF4.calibGrip,  via: KF4.calibPre, dur: 1.0, label: '弯臂对准·爪口对位' },  // 【第 188 轮】先折肘让位再伸臂对准
+  { pose: KF4.calibGrip,  dur: 0.5,  grip: 1, label: '夹取·夹紧并提正' },         // i=19 夹持跟随（提正由 #updateHeat 的 fitPose 过渡完成）
   { pose: KF4.calibAbove, dur: 0.9,  grip: 1, label: '提正提升' },
   { pose: KF4.chipAbove4, dur: 1.6,  grip: 1, label: '搬运至盖子台·芯片' },
   { pose: KF4.chipDrop4,  dur: 0.9,  grip: 1, label: '对位下压' },
